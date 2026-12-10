@@ -39,6 +39,7 @@ function pythonAgrees(body, publicKey, sig) {
     {
       input: JSON.stringify({ body, public_key: publicKey, sig }),
       encoding: "utf8",
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
     },
   );
   assert.equal(run.status, 0, run.stderr);
@@ -215,7 +216,11 @@ function pythonStrict(text) {
         "    print(err.code)",
       ].join("\n"),
     ],
-    { input: text, encoding: "utf8" },
+    {
+      input: text,
+      encoding: "utf8",
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
+    },
   );
   assert.equal(run.status, 0, run.stderr);
   const [status, detail] = run.stdout.trim().split("\n");
@@ -237,7 +242,11 @@ function pythonCanonicalizes(text) {
         "    print('rejected')",
       ].join("\n"),
     ],
-    { input: text, encoding: "utf8" },
+    {
+      input: text,
+      encoding: "utf8",
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
+    },
   );
   assert.equal(run.status, 0, run.stderr);
   return run.stdout.trim();

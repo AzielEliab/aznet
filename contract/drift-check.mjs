@@ -14,7 +14,7 @@ import { canonicalBytes, parseStrictJson, sha256Hex } from "./lib/spine.mjs";
 const ROOT = dirname(fileURLToPath(import.meta.url));
 
 function skipName(name) {
-  return name === "pins.json" || name === "node_modules";
+  return name === "pins.json" || name === "node_modules" || name === "__pycache__" || name.endsWith(".pyc");
 }
 
 export function loadFiles(root = ROOT) {

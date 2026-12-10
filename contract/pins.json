@@ -154,12 +154,11 @@
   "files": {
     ".github/workflows/contract.yml": "478c7435a72632bd624a28717dfd94a34a3e02b3e3268ced4702fe958f4614bf",
     "README.md": "e06207df5e99fc333fa008da78a1522044c316a9bc731d0ea34906c480039621",
-    "__pycache__/strict_json.cpython-312.pyc": "9b5e4c84a49ca1bf85bd1305ca20c97081ae5e945bb4e5d6a737f1f1baf5dd5e",
     "cap7-table.json": "ce4c868f637d173f7a27fc37cb9aea08e2afb64204ba60b76d475ef08185c262",
     "cap7-table.md": "ff8679b366ae9553fd303f074acbef5eeb41103df11ca126398c77712e5c64f4",
     "cap7-table.schema.json": "1baf03c6ca59076d123d716c1356d55d0ebac5ed9fbbfa8bbcd72531024c9379",
     "drift-check.md": "aa1871021d406ce13f050fac05206a1b1a990567b108dac5ac0e96349b6d40d2",
-    "drift-check.mjs": "4619addca971ad49f518e334409c94cbbb72bbc8228d4d49abc740d2ab086d25",
+    "drift-check.mjs": "2056cb4d30ddb3c9a4092d1e97f405a94abe33edd8fcaa7447b0551bae3b9c93",
     "l0-resolution.json": "3125e21423dea9eb0eae090eef7b4e0cf0b4200e190eed636d2fd7989e1c88fd",
     "l0-resolution.md": "77544b02ee9a404462aeaf8f160a03f891c8b52733f4add8769dd55a4798a31a",
     "l0-resolution.schema.json": "b035f30ef1b8f8a77ba257f2f04b7c92610e1b9b388261e275e8422ef7a04cce",
@@ -188,6 +187,6 @@
     "test/plane-p-frame.test.mjs": "5d00ef996b3043aac444fe639898bab9c58fd2b41e7f8201559290bf1ba39ee1",
     "test/receipt-envelope.test.mjs": "ec98d04f084499a00ee98f609049d8dfdfa69bca1b2b1bc6133fc798b6996a39",
     "test/scope-confirm.test.mjs": "71d2507a3e13f1188da9e8166ee8cc46ee1d30007fec05246b0b3e7931140cee",
-    "test/strict-json.test.mjs": "9807023400950f89d3f758dec90e117d45dba6ae33e0a5b50608db3b6cfb05be"
+    "test/strict-json.test.mjs": "fdf259cd966809afeec1ce3e892296288bef420e77d1906487d983ce17f41918"
   }
 }
