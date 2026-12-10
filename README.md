@@ -242,7 +242,7 @@ The required relationship is **functional order / pairing only**:
 writes. AZ Browser may view side-net status from its own UI by calling
 this runtime. Products stay separate.
 
-Do **not** wire Lumen, AZInterface, AZ-OS Hub, or Interface products.
+Lumen frames are accepted only if Ed25519-signed by a pinned Lumen key, scoped, and passing the strict parser (`contract/vault-layer.md`). A frame that fails that check is refused. Do **not** wire AZInterface, AZ-OS Hub, or Interface products.
 
 ## Cross-links
 
