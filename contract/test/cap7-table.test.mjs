@@ -205,6 +205,12 @@ test("cap7_is_icann and a row public flag are refused", () => {
   const tableFlag = structuredClone(table);
   tableFlag.public_icann = true;
   assert.equal(checkCap7(tableFlag).reason, "public icann and egress stay false");
+  const egress = structuredClone(table);
+  egress.public_egress = true;
+  assert.equal(checkCap7(egress).reason, "public icann and egress stay false");
+  const extraIndex = structuredClone(table);
+  extraIndex.entries.extra = true;
+  assert.equal(checkCap7(extraIndex).reason, "unknown key");
   const nested = structuredClone(table);
   nested.per_node_aziel_slots.reserved = [["ae"], ["corpus"], ["godlock"], ["hdj"]];
   assert.equal(checkCap7(nested).reason, "4 reserved slots");

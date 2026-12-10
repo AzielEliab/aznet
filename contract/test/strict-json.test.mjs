@@ -478,6 +478,11 @@ test("trailing json, control characters, digit caps, and the depth boundary are 
   assert.equal(pythonStrict(nest(33)).detail, "JSON_DEPTH");
   assert.equal(pythonStrict('{"a":"\\u12"}').detail, "MALFORMED_JSON");
   assert.equal(pythonStrict('{"a":"\\uD800"}').ok, true);
+  const split = '{"\\uD800\\u0041":1}';
+  const splitKey = Object.keys(parseStrictJson(split))[0];
+  assert.equal(splitKey.charCodeAt(0), 0xd800);
+  assert.equal(splitKey.charCodeAt(1), 0x41);
+  assert.equal(pythonStrict(split).ok, true);
   const low = String.fromCharCode(0xdc00);
   const paired = `{"\\uD800${low}":1,"\u{10000}":2}`;
   assert.throws(
@@ -570,6 +575,24 @@ test("a held chain ref stays the same object after a parse refusal and a mid-acc
   assert.equal(Object.keys(heldAgain).length, 1);
 });
 
+test("plainCopy refuses a symbol and does not call toJSON", () => {
+  const { a, b } = pair();
+  const payload = Buffer.from("copy-packet", "utf8");
+  const body = packetBody(a, b, payload);
+  const marked = emptyChain();
+  marked[Symbol.for("extra")] = 1;
+  assert.equal(acceptFrame(marked, body, allow(payload)).code, "INTERNAL");
+  let calls = 0;
+  const hooked = emptyChain();
+  hooked.toJSON = () => {
+    calls += 1;
+    return {};
+  };
+  const refused = acceptFrame(hooked, body, allow(payload));
+  assert.equal(refused.ok, false);
+  assert.equal(calls, 0);
+});
+
 test("a frozen chain is refused and stays refused", () => {
   const { a, b } = pair();
   const payload = Buffer.from("frozen-packet", "utf8");
@@ -580,7 +603,7 @@ test("a frozen chain is refused and stays refused", () => {
   const first = acceptFrame(chain, body, allow(payload));
   assert.equal(first.code, "CHAIN-INCONSISTENT");
   assert.equal(Object.keys(chain.records.packets).length, 0);
-  const later = acceptFrameBytes(chain, canonical(body), allow(payload));
+  const later = acceptFrame(chain, { ...body, kind: "ack" }, allow(payload));
   assert.equal(later.code, "CHAIN-INCONSISTENT");
 });
 

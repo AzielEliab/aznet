@@ -388,11 +388,15 @@ function snapshotValue(value, depth) {
   }
   if (symbols.length > 0) return { ok: false, reason: "symbol key refused" };
   if (Array.isArray(value)) {
+    for (const key of names) {
+      if (key === "length") continue;
+      if (key === "toJSON") return { ok: false, reason: "toJSON refused" };
+      if (!/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= value.length) {
+        return { ok: false, reason: "unknown key" };
+      }
+    }
     const listed = ownIndexValues(value, "frame json refused");
     if (!listed.ok) return listed;
-    if (names.some((key) => key !== "length" && key === "toJSON")) {
-      return { ok: false, reason: "toJSON refused" };
-    }
     const copy = [];
     for (const item of listed.value) {
       if (item === undefined) return { ok: false, reason: "frame json refused" };
@@ -1065,7 +1069,17 @@ function resolveL0Inner(input) {
 const BEARERS = ["lan", "wifi", "bluetooth", "rf", "photon", "am", "fm", "xm", "satellite"];
 
 export function checkManifest(manifest) {
-  if (!manifest || manifest.v !== "AZN-NODE-MANIFEST-1.0") return refused("unknown manifest");
+  let data;
+  try {
+    const snap = snapshotValue(manifest, 0);
+    if (!snap.ok) return refused(snap.reason, snap.code);
+    data = snap.value;
+  } catch {
+    return refused("internal error", "INTERNAL");
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return refused("unknown manifest");
+  manifest = data;
+  if (manifest.v !== "AZN-NODE-MANIFEST-1.0") return refused("unknown manifest");
   if (manifest.author !== AUTHOR) return refused("author refused");
   if (manifest.license !== LICENSE) return refused("license refused");
   if (manifest.relay_opt_in !== false) return refused("relay opt-in defaults off");

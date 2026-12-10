@@ -51,10 +51,37 @@ test("zero bootstrap addresses are refused", () => {
   assert.equal(checkManifest(broken).reason, "one bootstrap address is needed");
 });
 
+test("a manifest proxy, toJSON, getter, or symbol is refused", () => {
+  let calls = 0;
+  const withJson = structuredClone(manifest);
+  withJson.toJSON = () => {
+    calls += 1;
+    return manifest;
+  };
+  assert.equal(checkManifest(withJson).reason, "toJSON refused");
+  assert.equal(calls, 0);
+  const getter = structuredClone(manifest);
+  Object.defineProperty(getter, "relay_opt_in", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      return false;
+    },
+  });
+  assert.equal(checkManifest(getter).reason, "accessor refused");
+  const marked = structuredClone(manifest);
+  marked[Symbol.for("extra")] = 1;
+  assert.equal(checkManifest(marked).reason, "symbol key refused");
+  assert.equal(checkManifest(new Proxy(structuredClone(manifest), {})).reason, "proxy refused");
+});
+
 test("cap7_is_icann cannot be turned on", () => {
   const broken = structuredClone(manifest);
   broken.cap7_is_icann = true;
   assert.equal(checkManifest(broken).reason, "public icann and egress stay false");
+  const egress = structuredClone(manifest);
+  egress.public_egress = true;
+  assert.equal(checkManifest(egress).reason, "public icann and egress stay false");
 });
 
 test("decryption_complete cannot be turned on", () => {
