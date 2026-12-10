@@ -428,11 +428,30 @@ test("trailing json, control characters, digit caps, and the depth boundary are 
     () => parseStrictJson('{"a":"\u0001"}'),
     (err) => err instanceof StrictJsonError && err.code === "MALFORMED_JSON",
   );
-  assert.equal(pythonStrict('{"a":"\\u0001"}').ok, true);
   assert.throws(
     () => parseStrictJson(`{"a":"${String.fromCharCode(1)}"}`),
     (err) => err instanceof StrictJsonError && err.code === "MALFORMED_JSON",
   );
+  const pyControl = spawnSync(
+    "python3",
+    [
+      "-c",
+      [
+        "import sys",
+        "sys.path.insert(0, 'contract')",
+        "from strict_json import parse_strict, StrictJsonError",
+        "text = '{\"a\":\"' + chr(1) + '\"}'",
+        "try:",
+        "    parse_strict(text)",
+        "    print('ok')",
+        "except StrictJsonError as err:",
+        "    print(err.code)",
+      ].join("\n"),
+    ],
+    { encoding: "utf8", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } },
+  );
+  assert.equal(pyControl.status, 0, pyControl.stderr);
+  assert.equal(pyControl.stdout.trim(), "MALFORMED_JSON");
   const over = `{"n":${"1" + "0".repeat(4300)}}`;
   assert.throws(
     () => parseStrictJson(over),
@@ -504,8 +523,7 @@ test("the snapshot depth cap, a revoked proxy, and a polluted toJSON stay refusa
   assert.equal(acceptFrame(emptyChain(), proxy, allow(payload)).reason, "proxy refused");
   const malformed = { records: { packets: {}, acks: {}, receipts: {} }, tips: null };
   const atomic = acceptFrameBytes(malformed, canonical(body), allow(payload));
-  assert.equal(atomic.ok, false);
-  assert.equal(atomic.code, "INTERNAL");
+  assert.equal(atomic.code, "CHAIN-INCONSISTENT");
   assert.equal(Object.keys(malformed.records.packets).length, 0);
   assert.equal(malformed.tips, null);
   const chain = emptyChain();
@@ -517,6 +535,53 @@ test("the snapshot depth cap, a revoked proxy, and a polluted toJSON stay refusa
   } finally {
     delete Object.prototype.toJSON;
   }
+});
+
+test("a held chain ref stays the same object after a parse refusal and a mid-accept failure", () => {
+  const { a, b } = pair();
+  const payload = Buffer.from("held-packet", "utf8");
+  const body = packetBody(a, b, payload);
+  const chain = emptyChain();
+  const heldPackets = chain.records.packets;
+  const heldTips = chain.tips.packets;
+  const parsed = acceptFrameBytes(chain, "{", allow(payload));
+  assert.equal(parsed.code, "MALFORMED_JSON");
+  assert.equal(chain.records.packets, heldPackets);
+  assert.equal(chain.tips.packets, heldTips);
+  assert.equal(Object.keys(heldPackets).length, 0);
+  const saved = acceptFrame(chain, body, allow(payload));
+  assert.equal(saved.ok, true, saved.reason);
+  assert.equal(chain.records.packets, heldPackets);
+  assert.equal(chain.tips.packets, heldTips);
+  assert.equal(Object.keys(heldPackets).length, 1);
+  assert.equal(Object.keys(heldTips).length, 1);
+
+  const again = emptyChain();
+  const heldAgain = again.records.packets;
+  Object.freeze(again.tips.packets);
+  const mid = acceptFrame(again, body, allow(payload));
+  assert.equal(mid.code, "INTERNAL");
+  assert.equal(again.records.packets, heldAgain);
+  assert.equal(Object.keys(heldAgain).length, 0);
+  again.tips.packets = {};
+  const after = acceptFrame(again, body, allow(payload));
+  assert.equal(after.ok, true, after.reason);
+  assert.equal(again.records.packets, heldAgain);
+  assert.equal(Object.keys(heldAgain).length, 1);
+});
+
+test("a frozen chain is refused and stays refused", () => {
+  const { a, b } = pair();
+  const payload = Buffer.from("frozen-packet", "utf8");
+  const body = packetBody(a, b, payload);
+  const chain = emptyChain();
+  Object.freeze(chain);
+  Object.freeze(chain.records.packets);
+  const first = acceptFrame(chain, body, allow(payload));
+  assert.equal(first.code, "CHAIN-INCONSISTENT");
+  assert.equal(Object.keys(chain.records.packets).length, 0);
+  const later = acceptFrameBytes(chain, canonical(body), allow(payload));
+  assert.equal(later.code, "CHAIN-INCONSISTENT");
 });
 
 test("python refuses a duplicate key and a document past the depth cap", () => {

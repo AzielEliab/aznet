@@ -202,6 +202,12 @@ test("cap7_is_icann and a row public flag are refused", () => {
   const row = structuredClone(table);
   row.entries[0].public_icann = true;
   assert.equal(checkCap7(row).reason, "public icann and egress stay false");
+  const tableFlag = structuredClone(table);
+  tableFlag.public_icann = true;
+  assert.equal(checkCap7(tableFlag).reason, "public icann and egress stay false");
+  const nested = structuredClone(table);
+  nested.per_node_aziel_slots.reserved = [["ae"], ["corpus"], ["godlock"], ["hdj"]];
+  assert.equal(checkCap7(nested).reason, "4 reserved slots");
 });
 
 test("an own __proto__ key does not change the prototype", () => {

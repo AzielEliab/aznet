@@ -507,34 +507,85 @@ function plainCopy(value, depth = 0) {
   return copy;
 }
 
-function restoreOwn(target, snap) {
+const brokenChains = new WeakSet();
+
+function chainBroken(chain) {
+  try {
+    return brokenChains.has(chain);
+  } catch {
+    return true;
+  }
+}
+
+function markBroken(chain) {
+  try {
+    brokenChains.add(chain);
+  } catch {
+    /* a chain that cannot be recorded is still refused below */
+  }
+  return refused("chain inconsistent", "CHAIN-INCONSISTENT");
+}
+
+function containerWritable(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  try {
+    if (types.isProxy(value)) return false;
+  } catch {
+    return false;
+  }
+  if (!Object.isExtensible(value)) return false;
+  for (const key of Object.getOwnPropertyNames(value)) {
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    if (!desc || typeof desc.get === "function" || typeof desc.set === "function") return false;
+    if (desc.configurable === false || desc.writable === false) return false;
+  }
+  return true;
+}
+
+function chainWritable(chain) {
+  if (!containerWritable(chain) || !containerWritable(chain.records)) return false;
+  if (!containerWritable(chain.tips)) return false;
+  for (const key of ["packets", "acks", "receipts"]) {
+    if (!containerWritable(chain.records[key])) return false;
+  }
+  return true;
+}
+
+function sameContainer(left, right) {
+  return left !== null && right !== null && typeof left === "object" && typeof right === "object"
+    && Array.isArray(left) === Array.isArray(right);
+}
+
+function restoreInPlace(target, snap) {
   if (Array.isArray(target)) {
-    target.length = 0;
-    for (const item of snap) target.push(item);
+    if (!Array.isArray(snap)) throw new TypeError("shape");
+    target.length = snap.length;
+    for (let i = 0; i < snap.length; i += 1) {
+      if (sameContainer(target[i], snap[i])) restoreInPlace(target[i], snap[i]);
+      else target[i] = snap[i];
+    }
     return;
   }
-  for (const key of Object.getOwnPropertyNames(target)) delete target[key];
-  for (const key of Object.keys(snap)) target[key] = snap[key];
+  const snapKeys = new Set(Object.keys(snap));
+  for (const key of Object.getOwnPropertyNames(target)) {
+    if (!snapKeys.has(key)) delete target[key];
+  }
+  for (const key of snapKeys) {
+    if (sameContainer(target[key], snap[key])) restoreInPlace(target[key], snap[key]);
+    else target[key] = snap[key];
+  }
 }
 
 export function acceptFrameBytes(chain, text, options = {}) {
-  let before;
+  if (chainBroken(chain)) return refused("chain inconsistent", "CHAIN-INCONSISTENT");
+  let frame;
   try {
-    before = plainCopy(chain);
-  } catch {
-    return refused("internal error", "INTERNAL");
-  }
-  try {
-    return acceptFrame(chain, parseFrame(text), options);
+    frame = parseFrame(text);
   } catch (err) {
-    try {
-      restoreOwn(chain, before);
-    } catch {
-      /* the chain itself cannot be restored */
-    }
     if (err instanceof StrictJsonError) return refused(strictReason(err), err.code);
     return refused("internal error", "INTERNAL");
   }
+  return acceptFrame(chain, frame, options);
 }
 
 export function verifyFrame(frame, options = {}) {
@@ -640,7 +691,7 @@ function requireExpected(options, actual) {
 }
 
 export function gateMutation({ scope, confirm, costIncurring = false }) {
-  if (costIncurring === true) return refused("COST-HELD");
+  if (costIncurring !== false) return refused("COST-HELD");
   if (!SCOPES.includes(scope) || scope === "read_only") return refused("TOOL-OUT-OF-SCOPE");
   if (confirm !== true) return refused("CONFIRM-REQUIRED");
   return { ok: true, reason: "", decryption_complete: false };
@@ -651,6 +702,8 @@ function chainToken(chain) {
 }
 
 export function acceptFrame(chain, frame, options = {}) {
+  if (chainBroken(chain)) return refused("chain inconsistent", "CHAIN-INCONSISTENT");
+  if (!chainWritable(chain)) return markBroken(chain);
   let beforeCopy;
   let beforeToken;
   try {
@@ -660,18 +713,26 @@ export function acceptFrame(chain, frame, options = {}) {
     return refused("internal error", "INTERNAL");
   }
   try {
-    return acceptFrameBody(chain, frame, options, beforeCopy, beforeToken);
+    return acceptFrameBody(chain, frame, options, beforeToken);
   } catch {
+    let changed = true;
     try {
-      restoreOwn(chain, beforeCopy);
+      changed = chainToken(chain) !== beforeToken;
     } catch {
-      /* the chain itself cannot be restored */
+      changed = true;
+    }
+    if (!changed) return refused("internal error", "INTERNAL");
+    try {
+      restoreInPlace(chain, beforeCopy);
+      if (chainToken(chain) !== beforeToken) return markBroken(chain);
+    } catch {
+      return markBroken(chain);
     }
     return refused("internal error", "INTERNAL");
   }
 }
 
-function acceptFrameBody(chain, frame, options, beforeCopy, beforeToken) {
+function acceptFrameBody(chain, frame, options, beforeToken) {
   const snap = snapshotFrame(frame);
   if (!snap.ok) return refused(snap.reason, snap.code);
   const before = beforeToken;
