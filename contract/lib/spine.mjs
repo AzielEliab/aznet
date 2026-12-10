@@ -575,7 +575,7 @@ export function acceptFrame(chain, frame, options = {}) {
   try {
     before = snapshot(chain);
   } catch {
-    return refused("chain refused");
+    return refused("chain refused", "CHAIN-REFUSED");
   }
   const gate = gateMutation(options);
   if (!gate.ok) return gate;
@@ -612,32 +612,31 @@ export function acceptFrame(chain, frame, options = {}) {
     };
     chain.tips.receipts[handle] = { seq: frame.seq, hash: checked.frame_hash };
   } else {
-    let packet;
     try {
-      packet = chain.records.packets[frame.packet_id];
+      const packet = chain.records.packets[frame.packet_id];
       if (!packet || packet.frame_hash !== frame.packet_id) return refused("packet is not in the chain");
+      if (handle !== packet.dst_handle) return refused("ack signer is not the destination");
+      if (frame.dst_handle !== packet.src_handle) return refused("ack destination is not the packet source");
+      if (frame.payload_hash !== packet.payload_hash) return refused("payload does not match payload_hash");
+      const key = ackKey(frame.packet_id, handle);
+      const tip = chain.tips.acks[key];
+      const record = chain.records.acks[key];
+      const seen = record ? record.levels : [];
+      const expected = requireExpected(options, tipOf(tip));
+      if (expected) return expected;
+      if (tip && frame.seq === tip.seq) return refused("sequence replay");
+      if (seen.length >= ACK_LEVELS.length || ACK_LEVELS[seen.length] !== frame.ack_level) {
+        return refused("ack level out of order");
+      }
+      const prev = seen.length === 0 ? GENESIS : tip.hash;
+      if (frame.seq !== seen.length + 1 || frame.prev_hash !== prev) {
+        return refused("prev_hash does not match the previous frame");
+      }
+      chain.records.acks[key] = { levels: [...seen, frame.ack_level] };
+      chain.tips.acks[key] = { seq: frame.seq, hash: checked.frame_hash };
     } catch {
-      return refused("packet is not in the chain");
+      return refused("chain refused", "CHAIN-REFUSED");
     }
-    if (handle !== packet.dst_handle) return refused("ack signer is not the destination");
-    if (frame.dst_handle !== packet.src_handle) return refused("ack destination is not the packet source");
-    if (frame.payload_hash !== packet.payload_hash) return refused("payload does not match payload_hash");
-    const key = ackKey(frame.packet_id, handle);
-    const tip = chain.tips.acks[key];
-    const record = chain.records.acks[key];
-    const seen = record ? record.levels : [];
-    const expected = requireExpected(options, tipOf(tip));
-    if (expected) return expected;
-    if (tip && frame.seq === tip.seq) return refused("sequence replay");
-    if (seen.length >= ACK_LEVELS.length || ACK_LEVELS[seen.length] !== frame.ack_level) {
-      return refused("ack level out of order");
-    }
-    const prev = seen.length === 0 ? GENESIS : tip.hash;
-    if (frame.seq !== seen.length + 1 || frame.prev_hash !== prev) {
-      return refused("prev_hash does not match the previous frame");
-    }
-    chain.records.acks[key] = { levels: [...seen, frame.ack_level] };
-    chain.tips.acks[key] = { seq: frame.seq, hash: checked.frame_hash };
   }
   if (snapshot(chain) === before) return refused("sequence replay");
   return { ok: true, reason: "", frame_hash: checked.frame_hash, decryption_complete: false };

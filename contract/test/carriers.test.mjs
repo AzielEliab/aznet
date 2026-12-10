@@ -502,9 +502,69 @@ test("an ack refuses a hostile packet frame_hash", () => {
   assert.equal(thrown, false);
   assert.equal(hostile.ok, false);
   assert.equal(chain.records.acks[`${packetId}\n${b.handle}`], undefined);
+  assert.equal(hostile.code, "CHAIN-REFUSED");
   assert.match(spec, /The ack record stores `levels` and does not store `frame_hash`/);
   assert.match(spec, /The bridge does not check `seq`/);
   assert.match(spec, /The accepting node enforces `seq`/);
+});
+
+test("snapshot and ack guards each refuse a throw on their own", () => {
+  const { a, b } = pair();
+  const payload = Buffer.from(frameVector.payload_utf8, "utf8");
+  const chain = emptyChain();
+  const opened = acceptFrame(chain, frameVector.frame, { ...ALLOW, payload, expected_tip: GENESIS });
+  assert.equal(opened.ok, true, opened.reason);
+  const packetId = opened.frame_hash;
+  const real = chain.records.packets[packetId];
+  const ackKey = `${packetId}\n${b.handle}`;
+  const ack = withSig(b.privateKey, {
+    v: WIRE,
+    kind: "ack",
+    src_handle: b.handle,
+    dst_handle: a.handle,
+    seq: 1,
+    prev_hash: GENESIS,
+    payload_hash: frameVector.frame.payload_hash,
+    packet_id: packetId,
+    ack_level: "received",
+    public_key: b.publicKey,
+  });
+  chain.records.packets[packetId] = new Proxy(real, {
+    get() {
+      throw new Error("first read");
+    },
+  });
+  let thrown = false;
+  let outer;
+  try {
+    outer = acceptFrame(chain, ack, { ...ALLOW, payload, expected_tip: GENESIS });
+  } catch {
+    thrown = true;
+  }
+  assert.equal(thrown, false);
+  assert.equal(outer.code, "CHAIN-REFUSED");
+  assert.equal(chain.records.acks[ackKey], undefined);
+  let dstReads = 0;
+  chain.records.packets[packetId] = new Proxy(real, {
+    get(target, prop, receiver) {
+      if (prop === "dst_handle") {
+        dstReads += 1;
+        if (dstReads > 1) throw new Error("later dst_handle");
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  thrown = false;
+  let inner;
+  try {
+    inner = acceptFrame(chain, ack, { ...ALLOW, payload, expected_tip: GENESIS });
+  } catch {
+    thrown = true;
+  }
+  assert.equal(thrown, false);
+  assert.equal(inner.code, "CHAIN-REFUSED");
+  assert.equal(dstReads > 1, true);
+  assert.equal(Object.keys(chain.records.acks).length, 0);
 });
 
 test("the accepting node enforces seq and the bridge does not", () => {
