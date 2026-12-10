@@ -571,7 +571,12 @@ function snapshot(chain) {
 export function acceptFrame(chain, frame, options = {}) {
   const snap = snapshotFrame(frame);
   if (!snap.ok) return refused(snap.reason);
-  const before = snapshot(chain);
+  let before;
+  try {
+    before = snapshot(chain);
+  } catch {
+    return refused("chain refused");
+  }
   const gate = gateMutation(options);
   if (!gate.ok) return gate;
   const checked = verifySnapshot(snap.frame, options);
@@ -607,8 +612,13 @@ export function acceptFrame(chain, frame, options = {}) {
     };
     chain.tips.receipts[handle] = { seq: frame.seq, hash: checked.frame_hash };
   } else {
-    const packet = chain.records.packets[frame.packet_id];
-    if (!packet || packet.frame_hash !== frame.packet_id) return refused("packet is not in the chain");
+    let packet;
+    try {
+      packet = chain.records.packets[frame.packet_id];
+      if (!packet || packet.frame_hash !== frame.packet_id) return refused("packet is not in the chain");
+    } catch {
+      return refused("packet is not in the chain");
+    }
     if (handle !== packet.dst_handle) return refused("ack signer is not the destination");
     if (frame.dst_handle !== packet.src_handle) return refused("ack destination is not the packet source");
     if (frame.payload_hash !== packet.payload_hash) return refused("payload does not match payload_hash");

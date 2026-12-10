@@ -424,6 +424,104 @@ test("decryption_complete stays false and the BLE cap stays 20", () => {
   assert.equal(cap && cap[1], "20");
 });
 
+function fileDrop(frames, { count = frames.length, fileHash, headerSpace = false, frameHashes } = {}) {
+  const raws = frames.map((frame) => Buffer.from(frame));
+  const parts = raws.map((raw, index) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(raw.length);
+    const hash = frameHashes ? frameHashes[index] : createHash("sha256").update(raw).digest();
+    return Buffer.concat([len, raw, hash]);
+  });
+  const digest = fileHash || createHash("sha256").update(Buffer.concat(raws)).digest("hex");
+  let header = canonical({ count, file_hash: digest, v: "AZN-FILE-DROP-1.0" });
+  if (headerSpace) header = header.replace(":", ": ");
+  return Buffer.concat([Buffer.from(`${header}\n`, "utf8"), Buffer.concat(parts)]);
+}
+
+test("file drop checks the per-frame hash, file hash, caps, and canonical header", () => {
+  const frame = Buffer.from("drop-frame", "utf8");
+  const good = readFileDrop(fileDrop([frame]));
+  assert.equal(good.ok, true, good.reason);
+  const badFrameHash = readFileDrop(fileDrop([frame], { frameHashes: [Buffer.alloc(32, 1)] }));
+  assert.equal(badFrameHash.code, "FILE-DROP-HASH");
+  const badFileHash = readFileDrop(fileDrop([frame], { fileHash: "ab".repeat(32) }));
+  assert.equal(badFileHash.code, "FILE-DROP-HASH");
+  const tooMany = readFileDrop(fileDrop(Array.from({ length: 65 }, () => Buffer.from("x")), { count: 65 }));
+  assert.equal(tooMany.code, "FILE-DROP-COUNT");
+  const huge = Buffer.alloc(65537, 7);
+  const oversize = readFileDrop(fileDrop([huge]));
+  assert.equal(oversize.code, "FILE-DROP-OVERSIZE");
+  const spaced = readFileDrop(fileDrop([frame], { headerSpace: true }));
+  assert.equal(spaced.code, "FILE-DROP-HEADER");
+});
+
+test("an ack refuses a hostile packet frame_hash", () => {
+  const { a, b } = pair();
+  const payload = Buffer.from(frameVector.payload_utf8, "utf8");
+  const chain = emptyChain();
+  const opened = acceptFrame(chain, frameVector.frame, { ...ALLOW, payload, expected_tip: GENESIS });
+  assert.equal(opened.ok, true, opened.reason);
+  const packetId = opened.frame_hash;
+  const payloadHash = frameVector.frame.payload_hash;
+  const ack = withSig(b.privateKey, {
+    v: WIRE,
+    kind: "ack",
+    src_handle: b.handle,
+    dst_handle: a.handle,
+    seq: 1,
+    prev_hash: GENESIS,
+    payload_hash: payloadHash,
+    packet_id: packetId,
+    ack_level: "received",
+    public_key: b.publicKey,
+  });
+  const real = chain.records.packets[packetId];
+  chain.records.packets[packetId] = new Proxy(real, {
+    get(target, prop, receiver) {
+      if (prop === "frame_hash") return "ab".repeat(32);
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const lied = acceptFrame(chain, ack, { ...ALLOW, payload, expected_tip: GENESIS });
+  assert.equal(lied.ok, false);
+  assert.equal(lied.reason, "packet is not in the chain");
+  assert.equal(chain.records.acks[`${packetId}\n${b.handle}`], undefined);
+  chain.records.packets[packetId] = new Proxy(real, {
+    get(target, prop, receiver) {
+      if (prop === "frame_hash") throw new Error("hostile");
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  let thrown = false;
+  let hostile;
+  try {
+    hostile = acceptFrame(chain, ack, { ...ALLOW, payload, expected_tip: GENESIS });
+  } catch {
+    thrown = true;
+  }
+  assert.equal(thrown, false);
+  assert.equal(hostile.ok, false);
+  assert.equal(chain.records.acks[`${packetId}\n${b.handle}`], undefined);
+  assert.match(spec, /The ack record stores `levels` and does not store `frame_hash`/);
+  assert.match(spec, /The bridge does not check `seq`/);
+  assert.match(spec, /The accepting node enforces `seq`/);
+});
+
+test("the accepting node enforces seq and the bridge does not", () => {
+  const { a, b } = pair();
+  const payload = Buffer.from(frameVector.payload_utf8, "utf8");
+  const chain = emptyChain();
+  const opened = acceptFrame(chain, frameVector.frame, { ...ALLOW, payload, expected_tip: GENESIS });
+  assert.equal(opened.ok, true, opened.reason);
+  const prev = chain.tips.packets[a.handle].hash;
+  const odd = canonical(packet(a, b, 9, prev, payload));
+  const forwarded = forwardFrame(chain, odd);
+  assert.equal(forwarded.forwarded, true, forwarded.reason);
+  const refused = acceptFrame(chain, packet(a, b, 9, prev, payload), { ...ALLOW, payload, expected_tip: prev });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.reason, "prev_hash does not match the previous frame");
+});
+
 test("trailing bytes after a file drop are refused", () => {
   const frame = Buffer.from("drop-frame", "utf8");
   const len = Buffer.alloc(4);
