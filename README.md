@@ -244,6 +244,8 @@ this runtime. Products stay separate.
 
 Do **not** wire Lumen, AZInterface, AZ-OS Hub, or Interface products.
 
+Update 2026-12-10: the line above stays as first published. The vault interface in `contract/vault-layer.md` is NOT-READY. `decryption_complete` is false. Carriers are NOT-READY. The running product does not accept a Lumen frame.
+
 ## Cross-links
 
 - [AZ Browser](https://github.com/AzielEliab/azbrowser) — required pair; views the side-net
