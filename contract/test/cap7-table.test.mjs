@@ -33,6 +33,27 @@ test("per-node slots do not replace the decoys", () => {
   assert.equal(table.per_node_aziel_slots.replaces_decoys, false);
 });
 
+test("counts, decoy mirrors, routed, and replaces_decoys are enforced", () => {
+  assert.equal(table.routed, false);
+  assert.equal(table.count, 7);
+  for (const row of table.entries) {
+    assert.equal(row.routed, false);
+    if (row.kind === "decoy") assert.equal(row.mirrors, null);
+  }
+  const mirror = structuredClone(table);
+  mirror.entries.find((row) => row.kind === "decoy").mirrors = "example.invalid";
+  assert.equal(checkCap7(mirror).reason, "decoy mirror must be null");
+  const counted = structuredClone(table);
+  counted.count = 8;
+  assert.equal(checkCap7(counted).reason, "cap-7 count refused");
+  const routed = structuredClone(table);
+  routed.routed = true;
+  assert.equal(checkCap7(routed).reason, "routed must be false");
+  const slots = structuredClone(table);
+  slots.per_node_aziel_slots.replaces_decoys = true;
+  assert.equal(checkCap7(slots).reason, "slots must not replace decoys");
+});
+
 test("a true resolves_to_hub is refused", () => {
   const broken = structuredClone(table);
   broken.entries[0].resolves_to_hub = true;

@@ -19,7 +19,8 @@
       "access": "public_gateway",
       "resolves_to_hub": false,
       "public_icann": false,
-      "public_egress": false
+      "public_egress": false,
+      "routed": false
     },
     {
       "label": "azbooth",
@@ -30,7 +31,8 @@
       "access": "public_gateway",
       "resolves_to_hub": false,
       "public_icann": false,
-      "public_egress": false
+      "public_egress": false,
+      "routed": false
     },
     {
       "label": "azcloak",
@@ -41,7 +43,8 @@
       "access": "pairing_and_azbrowser_flag",
       "resolves_to_hub": false,
       "public_icann": false,
-      "public_egress": false
+      "public_egress": false,
+      "routed": false
     },
     {
       "label": "azvault",
@@ -52,7 +55,8 @@
       "access": "pairing_and_azbrowser_flag",
       "resolves_to_hub": false,
       "public_icann": false,
-      "public_egress": false
+      "public_egress": false,
+      "routed": false
     },
     {
       "label": "azshift",
@@ -63,7 +67,8 @@
       "access": "pairing_and_azbrowser_flag",
       "resolves_to_hub": false,
       "public_icann": false,
-      "public_egress": false
+      "public_egress": false,
+      "routed": false
     },
     {
       "label": "azflag",
@@ -74,7 +79,8 @@
       "access": "pairing_and_azbrowser_flag",
       "resolves_to_hub": false,
       "public_icann": false,
-      "public_egress": false
+      "public_egress": false,
+      "routed": false
     },
     {
       "label": "azstandby",
@@ -85,14 +91,21 @@
       "access": "pairing_and_azbrowser_flag",
       "resolves_to_hub": false,
       "public_icann": false,
-      "public_egress": false
+      "public_egress": false,
+      "routed": false
     }
   ],
   "per_node_aziel_slots": {
-    "reserved": ["ae", "corpus", "godlock", "hdj"],
+    "reserved": [
+      "ae",
+      "corpus",
+      "godlock",
+      "hdj"
+    ],
     "reserved_count": 4,
     "user_claimable": 3,
     "replaces_decoys": false,
     "note": "Per-node .aziel slots stay a separate namespace. They do not replace azbooth, azflag, or azstandby."
-  }
+  },
+  "routed": false
 }

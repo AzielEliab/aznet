@@ -32,7 +32,7 @@ export function canonical(value) {
   if (Array.isArray(value)) return `[${value.map((item) => canonical(item)).join(",")}]`;
   if (typeof value === "object") {
     const keys = Object.keys(value).sort();
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`;
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(ownValue(value, key))}`).join(",")}}`;
   }
   throw new TypeError("cannot canonicalize");
 }
@@ -114,12 +114,177 @@ export function verifyBytes(rawPublic, message, signature) {
   }
 }
 
-export function unsigned(frame) {
-  const body = {};
-  for (const key of Object.keys(frame)) {
-    if (key !== "sig") body[key] = frame[key];
+function ownValue(value, key) {
+  const desc = Object.getOwnPropertyDescriptor(value, key);
+  if (!desc || !Object.hasOwn(desc, "value")) throw new TypeError("cannot canonicalize");
+  return desc.value;
+}
+
+export class StrictJsonError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
   }
-  return body;
+}
+
+export function parseStrictJson(text) {
+  const source = String(text);
+  let index = 0;
+  const value = parseValue();
+  skip();
+  if (index !== source.length) throw new StrictJsonError("MALFORMED_JSON", "trailing json");
+  return value;
+
+  function skip() {
+    while (index < source.length && " \n\r\t".includes(source[index])) index += 1;
+  }
+
+  function parseValue() {
+    skip();
+    if (index >= source.length) throw new StrictJsonError("MALFORMED_JSON", "truncated json");
+    const ch = source[index];
+    if (ch === "{") return parseObject();
+    if (ch === "[") return parseArray();
+    if (ch === '"') return parseString();
+    if (ch === "t") return literal("true", true);
+    if (ch === "f") return literal("false", false);
+    if (ch === "n") return literal("null", null);
+    if (ch === "-" || (ch >= "0" && ch <= "9")) return parseNumber();
+    throw new StrictJsonError("MALFORMED_JSON", "malformed json");
+  }
+
+  function literal(word, result) {
+    if (source.slice(index, index + word.length) !== word) {
+      throw new StrictJsonError("MALFORMED_JSON", "malformed json");
+    }
+    index += word.length;
+    return result;
+  }
+
+  function parseNumber() {
+    const start = index;
+    if (source[index] === "-") index += 1;
+    if (source[index] === "0") index += 1;
+    else if (source[index] >= "1" && source[index] <= "9") {
+      while (source[index] >= "0" && source[index] <= "9") index += 1;
+    } else throw new StrictJsonError("MALFORMED_JSON", "malformed json");
+    if (source[index] === ".") {
+      index += 1;
+      if (!(source[index] >= "0" && source[index] <= "9")) {
+        throw new StrictJsonError("MALFORMED_JSON", "malformed json");
+      }
+      while (source[index] >= "0" && source[index] <= "9") index += 1;
+    }
+    if (source[index] === "e" || source[index] === "E") {
+      index += 1;
+      if (source[index] === "+" || source[index] === "-") index += 1;
+      if (!(source[index] >= "0" && source[index] <= "9")) {
+        throw new StrictJsonError("MALFORMED_JSON", "malformed json");
+      }
+      while (source[index] >= "0" && source[index] <= "9") index += 1;
+    }
+    return JSON.parse(source.slice(start, index));
+  }
+
+  function parseString() {
+    index += 1;
+    let out = "";
+    while (index < source.length) {
+      const ch = source[index];
+      if (ch === '"') {
+        index += 1;
+        return out;
+      }
+      if (ch === "\\") {
+        index += 1;
+        const esc = source[index];
+        const simple = { '"': '"', "\\": "\\", "/": "/", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
+        if (Object.hasOwn(simple, esc)) {
+          out += simple[esc];
+          index += 1;
+          continue;
+        }
+        if (esc === "u") {
+          const hex = source.slice(index + 1, index + 5);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex)) throw new StrictJsonError("MALFORMED_JSON", "malformed json");
+          out += String.fromCharCode(Number.parseInt(hex, 16));
+          index += 5;
+          continue;
+        }
+        throw new StrictJsonError("MALFORMED_JSON", "malformed json");
+      }
+      if (ch < " ") throw new StrictJsonError("MALFORMED_JSON", "malformed json");
+      out += ch;
+      index += 1;
+    }
+    throw new StrictJsonError("MALFORMED_JSON", "truncated json");
+  }
+
+  function parseArray() {
+    index += 1;
+    const rows = [];
+    skip();
+    if (source[index] === "]") {
+      index += 1;
+      return rows;
+    }
+    while (true) {
+      rows.push(parseValue());
+      skip();
+      if (source[index] === "]") {
+        index += 1;
+        return rows;
+      }
+      if (source[index] !== ",") throw new StrictJsonError("MALFORMED_JSON", "malformed json");
+      index += 1;
+    }
+  }
+
+  function parseObject() {
+    index += 1;
+    const obj = Object.create(null);
+    skip();
+    if (source[index] === "}") {
+      index += 1;
+      return obj;
+    }
+    while (true) {
+      skip();
+      if (source[index] !== '"') throw new StrictJsonError("MALFORMED_JSON", "malformed json");
+      const key = parseString();
+      if (Object.prototype.hasOwnProperty.call(obj, key)) {
+        throw new StrictJsonError("DUPLICATE_JSON_KEY", "duplicate json key");
+      }
+      skip();
+      if (source[index] !== ":") throw new StrictJsonError("MALFORMED_JSON", "malformed json");
+      index += 1;
+      obj[key] = parseValue();
+      skip();
+      if (source[index] === "}") {
+        index += 1;
+        return obj;
+      }
+      if (source[index] !== ",") throw new StrictJsonError("MALFORMED_JSON", "malformed json");
+      index += 1;
+    }
+  }
+}
+
+export function unsigned(frame) {
+  return Object.fromEntries(Object.entries(frame).filter(([key]) => key !== "sig"));
+}
+
+function sameKeySet(left, right) {
+  const a = [...left].sort();
+  const b = [...right].sort();
+  return a.length === b.length && a.every((key, i) => key === b[i]);
+}
+
+function canonicalRoundTrip(body) {
+  const first = canonicalBytes(body);
+  const parsed = parseStrictJson(first.toString("utf8"));
+  const second = canonicalBytes(parsed);
+  return first.equals(second);
 }
 
 export function frameHash(frame) {
@@ -138,8 +303,8 @@ const PACKET_FIELDS = ["dst_handle", "kind", "payload_hash", "prev_hash", "publi
 const ACK_FIELDS = [...PACKET_FIELDS, "ack_level", "packet_id"];
 const RECEIPT_FIELDS = ["handle", "kind", "payload_hash", "prev_hash", "public_key", "receipt_hash", "seq", "v"];
 
-function sameFields(frame, fields) {
-  const keys = Object.keys(unsigned(frame)).sort();
+function sameFields(body, fields) {
+  const keys = Object.keys(body).sort();
   const expect = [...fields].sort();
   return keys.length === expect.length && keys.every((key, index) => key === expect[index]);
 }
@@ -160,8 +325,13 @@ export function verifyFrame(frame, options = {}) {
   for (const banned of ["payload", "keys", "user_content", "plaintext", "ciphertext"]) {
     if (Object.hasOwn(frame, banned)) return refused("hashes only");
   }
+  const body = unsigned(frame);
+  const sourceKeys = Object.keys(frame).filter((key) => key !== "sig");
+  if (!sameKeySet(sourceKeys, Object.keys(body))) {
+    return refused("canonical bytes do not round-trip");
+  }
   const fields = frame.kind === "packet" ? PACKET_FIELDS : frame.kind === "ack" ? ACK_FIELDS : RECEIPT_FIELDS;
-  if (typeof frame.sig !== "string" || !sameFields(frame, fields)) {
+  if (typeof frame.sig !== "string" || !sameFields(body, fields)) {
     return refused("frame fields refused");
   }
   if (!Number.isSafeInteger(frame.seq) || frame.seq < 1) return refused("sequence must start at 1");
@@ -185,7 +355,13 @@ export function verifyFrame(frame, options = {}) {
     if (!recomputed) return refused("four-field object is required");
     if (recomputed !== frame.receipt_hash) return refused("receipt_hash does not match the four-field hash");
   }
-  const message = canonicalBytes(unsigned(frame));
+  let message;
+  try {
+    if (!canonicalRoundTrip(body)) return refused("canonical bytes do not round-trip");
+    message = canonicalBytes(body);
+  } catch {
+    return refused("canonical bytes do not round-trip");
+  }
   if (!verifyBytes(raw, message, frame.sig)) return refused("signature does not verify");
   if (options.payload !== undefined) {
     const digest = sha256Hex(options.payload);
@@ -280,6 +456,7 @@ export function acceptFrame(chain, frame, options = {}) {
     const packet = chain.records.packets[frame.packet_id];
     if (!packet || packet.frame_hash !== frame.packet_id) return refused("packet is not in the chain");
     if (handle !== packet.dst_handle) return refused("ack signer is not the destination");
+    if (frame.dst_handle !== packet.src_handle) return refused("ack destination is not the packet source");
     if (frame.payload_hash !== packet.payload_hash) return refused("payload does not match payload_hash");
     const key = ackKey(frame.packet_id, handle);
     const tip = chain.tips.acks[key];
@@ -324,6 +501,10 @@ export function checkCap7(table) {
   }
   const rows = Array.isArray(table.entries) ? table.entries : [];
   if (rows.length !== 7) return refused("exactly 7 names");
+  if (table.count !== 7 || table.real_count !== 4 || table.decoy_count !== 3 || table.public_gateway_count !== 2) {
+    return refused("cap-7 count refused");
+  }
+  if (table.routed !== false) return refused("routed must be false");
   const labels = rows.map((row) => row.label);
   if (labels.join(",") !== CAP7_ORDER.join(",")) return refused("cap-7 order refused");
   const real = rows.filter((row) => row.kind === "real").map((row) => row.label);
@@ -334,6 +515,8 @@ export function checkCap7(table) {
   if (gateways.join(",") !== PUBLIC_GATEWAYS.join(",")) return refused("exactly 2 public gateways");
   for (const row of rows) {
     if (row.resolves_to_hub !== false) return refused("resolves_to_hub must be false");
+    if (row.routed !== false) return refused("routed must be false");
+    if (row.kind === "decoy" && row.mirrors !== null) return refused("decoy mirror must be null");
     if (row.public_icann !== false || row.public_egress !== false) {
       return refused("public icann and egress stay false");
     }
@@ -353,13 +536,17 @@ const CAP7_LABELS = new Set(CAP7_ORDER);
 const CAP7_DECOY_LABELS = new Set(CAP7_DECOY);
 const CAP7_PAIRING = new Set(["azcloak", "azvault", "azshift", "azflag", "azstandby"]);
 
+function labelOk(label) {
+  return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label);
+}
+
 function splitName(query) {
   const text = String(query || "").trim().toLowerCase();
-  if (!text || text.startsWith(".") || text.endsWith(".") || text.includes("..")) {
+  if (!/^[a-z0-9.-]+$/.test(text) || text.startsWith(".") || text.endsWith(".") || text.includes("..")) {
     return { reason: "name refused" };
   }
   const parts = text.split(".");
-  if (parts.some((part) => part.length === 0)) return { reason: "name refused" };
+  if (!parts.every(labelOk)) return { reason: "name refused" };
   if (parts.length === 1) return { label: parts[0] };
   if (parts.length === 2 && (parts[1] === "az" || parts[1] === "aziel")) return { label: parts[0] };
   return { reason: "name refused" };

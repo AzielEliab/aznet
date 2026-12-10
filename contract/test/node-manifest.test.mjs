@@ -27,6 +27,15 @@ test("example manifest stays off and needs one bootstrap address", () => {
   for (const value of Object.values(manifest.bearers)) assert.equal(value, false);
 });
 
+test("relay opt-in and a different author are refused", () => {
+  const relay = structuredClone(manifest);
+  relay.relay_opt_in = true;
+  assert.equal(checkManifest(relay).reason, "relay opt-in defaults off");
+  const author = structuredClone(manifest);
+  author.author = "someone else";
+  assert.equal(checkManifest(author).reason, "author refused");
+});
+
 test("a bearer that is on is refused", () => {
   const broken = structuredClone(manifest);
   broken.bearers.lan = true;

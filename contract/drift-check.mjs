@@ -9,12 +9,12 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { canonicalBytes, sha256Hex } from "./lib/spine.mjs";
+import { canonicalBytes, parseStrictJson, sha256Hex } from "./lib/spine.mjs";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 
 function skipName(name) {
-  return name === "test" || name === "pins.json" || name === "node_modules";
+  return name === "pins.json" || name === "node_modules";
 }
 
 export function loadFiles(root = ROOT) {
@@ -32,11 +32,13 @@ export function loadFiles(root = ROOT) {
     }
   };
   walk(root);
+  const workflow = join(root, "..", ".github", "workflows", "contract.yml");
+  files[".github/workflows/contract.yml"] = readFileSync(workflow, "utf8");
   return files;
 }
 
 export function digestFile(name, text) {
-  if (name.endsWith(".json")) return sha256Hex(canonicalBytes(JSON.parse(text)));
+  if (name.endsWith(".json")) return sha256Hex(canonicalBytes(parseStrictJson(text)));
   return sha256Hex(Buffer.from(text, "utf8"));
 }
 
@@ -89,8 +91,9 @@ export function checkDrift(pins, files) {
     let got;
     try {
       got = digestFile(name, files[name]);
-    } catch {
-      missing.push({ id: name, reason: "file hash mismatch" });
+    } catch (err) {
+      const reason = err && err.code === "DUPLICATE_JSON_KEY" ? "duplicate json key" : "file hash mismatch";
+      missing.push({ id: name, reason });
       continue;
     }
     if (got !== want) missing.push({ id: name, reason: "file hash mismatch" });
@@ -108,7 +111,7 @@ export function checkDrift(pins, files) {
 }
 
 function main() {
-  const pins = JSON.parse(readFileSync(join(ROOT, "pins.json"), "utf8"));
+  const pins = parseStrictJson(readFileSync(join(ROOT, "pins.json"), "utf8"));
   const report = checkDrift(pins, loadFiles(ROOT));
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   process.exit(report.ok ? 0 : 1);

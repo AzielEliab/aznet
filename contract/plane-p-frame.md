@@ -17,7 +17,7 @@ Packet field order inside the pinned bytes:
 
 The pinned string, its SHA-256 `117a3f130a23d1d10a1e8332a1bd3af66b3d3c28de2e9dd4121a72829f759379`, and the test signature are in [plane-p-frame.vector.json](plane-p-frame.vector.json). Seeds there are test seeds. They are not production keys. `decryption_complete` stays false: this wire carries a digest, not ciphertext, and it does not decrypt.
 
-`payload_hash` is SHA-256 of the payload bytes. The payload is not a field. `payload`, `keys`, `user_content`, `plaintext`, and `ciphertext` are refused.
+`payload_hash` is SHA-256 of the raw payload bytes. The payload is not a field. qnm-node `73c442fec0b106008f905777e62b9d7c8df6ec6a` hashes `canonical(payload)` for a dict (`qnsd/lan/node.py` line 490, and the preview at line 323). Those bytes are not these bytes. `payload`, `keys`, `user_content`, `plaintext`, and `ciphertext` are refused.
 
 ## Ack levels
 
@@ -42,6 +42,16 @@ Tips sit outside the records they guard (`tips` beside `records`). Every accept 
 
 Accepting a frame stores that link and needs [scope-confirm.md](scope-confirm.md). A check that does not store does not.
 
+An ack vector is in [plane-p-ack.vector.json](plane-p-ack.vector.json). `packet_id` there is the packet frame hash.
+
+## What this checker does not do
+
+The handle is 55 bits of SHA-256. Matching the handle to the public key is not an extra ack authority. The ack check is the destination handle and the packet source. This code does not add a 55-bit authority proof.
+
+`chain.tips` is a plain object on the state the caller holds. Nothing here stops a later edit of that object.
+
+phoenix-WAIT and REHEAL, as written above, are words in this file. There is no wait loop, no trusted pull, and no REHEAL function in this repository.
+
 ## Compatibility
 
 | Field | AZRT-SEALED-FRAME-1.0 (runtime pull 390, vector `qnm-node/sealed-frame-vectors.json`) | FED-MESH-ENVELOPE-2 (`qnm/fedmesh/wire.py` `MSG_FIELDS` lines 77–89, AAD lines 458–472) | AZN-SPINE-FRAME-1.0 |
@@ -52,5 +62,6 @@ Accepting a frame stores that link and needs [scope-confirm.md](scope-confirm.md
 | Payload | AES-GCM ciphertext. Header is AAD at version 2. | `ciphertext`, `nonce`, `eph_public_key`. AAD binds sender, recipient, seq, type, version. | `payload_hash` only. No ciphertext. |
 | Signature | Not an Ed25519 field on the vector. The box is X25519 and AES-GCM. | `sig` over the sorted object without `sig`. | `sig`, same Ed25519 rule as `sign_document`. |
 | Ack | Not in the vector. | Not an envelope field. | `ack_level` `received`, `verified`, `stored`, from the LAN session. |
+| `author` | Absent. | Absent on that object. | Absent. qnm-node `PACKET_KEYS` includes `author`. This wire drops that field. |
 
 Why this wire: the sealed-frame vector and the envelope are not the same bytes, and neither object is the LAN ack. One named frame is what a later send/receive can implement. qnm-node at the pinned sha still sends `QNS-PACKET-1.0` (`kind: packet`, `src_handle`, `dst_handle`, `payload_hash`, `sig`, and a `body` that is `FED-MESH-ENVELOPE-2`). That outer packet has no `seq` or `prev`; those sit inside `body` (`qnsd/lan/node.py` `_seal`, lines 494–525, and `PACKET_KEYS` at `qnsd/lan/session.py` lines 53–68). This contract does not say those bytes are `AZN-SPINE-FRAME-1.0`.

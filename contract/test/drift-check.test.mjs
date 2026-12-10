@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { checkDrift, loadFiles } from "../drift-check.mjs";
+import { parseStrictJson } from "../lib/spine.mjs";
 
 const pins = JSON.parse(readFileSync(new URL("../pins.json", import.meta.url), "utf8"));
 
@@ -87,6 +88,18 @@ test("a decoy turned real fails closed", () => {
   const report = checkDrift(pins, copy);
   assert.equal(report.ok, false);
   assert.equal(report.missing.some((row) => row.id === "cap7-table.json"), true);
+});
+
+test("a duplicate json key fails closed", () => {
+  assert.throws(
+    () => parseStrictJson('{"cap7_is_icann": true, "cap7_is_icann": false}'),
+    (err) => err.code === "DUPLICATE_JSON_KEY",
+  );
+  const copy = files();
+  copy["cap7-table.json"] = copy["cap7-table.json"].replace("{", '{"cap7_is_icann": true,');
+  const report = checkDrift(pins, copy);
+  assert.equal(report.ok, false);
+  assert.equal(report.missing.some((row) => row.id === "cap7-table.json" && row.reason === "duplicate json key"), true);
 });
 
 test("a zeroed pin sha fails closed", () => {

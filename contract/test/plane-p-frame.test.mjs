@@ -41,6 +41,29 @@ function packet(src, dst, seq, prev, payload) {
   });
 }
 
+test("the ack vector matches the test seed and is accepted for that packet", () => {
+  const ackVector = JSON.parse(readFileSync(new URL("../plane-p-ack.vector.json", import.meta.url), "utf8"));
+  const { a, b } = pair();
+  const payload = Buffer.from(ackVector.payload_utf8, "utf8");
+  const body = { ...ackVector.ack };
+  delete body.sig;
+  assert.deepEqual(Object.keys(body).sort(), ackVector.field_order);
+  assert.equal(canonical(body), ackVector.canonical_utf8);
+  assert.equal(sha256Hex(canonicalBytes(body)), ackVector.canonical_sha256);
+  assert.equal(signBytes(b.privateKey, canonicalBytes(body)), ackVector.sig);
+  const opened = acceptFrame(emptyChain(), packet(a, b, 1, GENESIS, payload), {
+    ...ALLOW,
+    payload,
+    expected_tip: GENESIS,
+  });
+  assert.equal(opened.frame_hash, ackVector.packet_frame_hash);
+  const chain = emptyChain();
+  acceptFrame(chain, packet(a, b, 1, GENESIS, payload), { ...ALLOW, payload, expected_tip: GENESIS });
+  const stored = acceptFrame(chain, ackVector.ack, { ...ALLOW, payload, expected_tip: GENESIS });
+  assert.equal(stored.ok, true, stored.reason);
+  assert.equal(stored.decryption_complete, false);
+});
+
 test("pinned field order and bytes match a signature from the test seed", () => {
   const { a, b } = pair();
   assert.equal(a.handle, vector.handle_a);
@@ -194,4 +217,45 @@ test("acks bind to the destination signer and an accepted packet", () => {
     acceptFrame(fresh, jump, { ...ALLOW, payload, expected_tip: first.frame_hash }).reason,
     "ack level out of order",
   );
+});
+
+test("expected_tip is required and a mismatch does not store", () => {
+  const src = generated();
+  const dst = generated();
+  const payload = Buffer.from("tip-packet", "utf8");
+  const frame = packet(src, dst, 1, GENESIS, payload);
+  const chain = emptyChain();
+  assert.equal(acceptFrame(chain, frame, { ...ALLOW, payload }).reason, "expected_tip is required");
+  assert.equal(Object.keys(chain.records.packets).length, 0);
+  assert.equal(
+    acceptFrame(chain, frame, { ...ALLOW, payload, expected_tip: "11".repeat(32) }).reason,
+    "expected_tip does not match",
+  );
+  assert.equal(Object.keys(chain.records.packets).length, 0);
+  assert.equal(chain.tips.packets[src.handle], undefined);
+});
+
+test("an ack must name the packet source and the packet payload hash", () => {
+  const src = generated();
+  const dst = generated();
+  const other = generated();
+  const payload = Buffer.from("bind-packet", "utf8");
+  const payloadHash = createHash("sha256").update(payload).digest("hex");
+  const chain = emptyChain();
+  const opened = acceptFrame(chain, packet(src, dst, 1, GENESIS, payload), {
+    ...ALLOW,
+    payload,
+    expected_tip: GENESIS,
+  });
+  const wrongDest = ack(dst, other, 1, GENESIS, payloadHash, opened.frame_hash, "received");
+  assert.equal(
+    acceptFrame(chain, wrongDest, { ...ALLOW, payload, expected_tip: GENESIS }).reason,
+    "ack destination is not the packet source",
+  );
+  const wrongPayload = ack(dst, src, 1, GENESIS, "cd".repeat(32), opened.frame_hash, "received");
+  assert.equal(
+    acceptFrame(chain, wrongPayload, { ...ALLOW, expected_tip: GENESIS }).reason,
+    "payload does not match payload_hash",
+  );
+  assert.equal(Object.keys(chain.records.acks).length, 0);
 });
