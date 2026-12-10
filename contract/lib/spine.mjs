@@ -643,6 +643,59 @@ function linkRefusal(tip, seq, prev) {
   return null;
 }
 
+function chainBucket(frame) {
+  if (frame.kind === "ack") return "acks";
+  if (frame.kind === "receipt") return "receipts";
+  return "packets";
+}
+
+function chainTip(chain, frame) {
+  const bucket = chainBucket(frame);
+  const tips = chain && chain.tips && chain.tips[bucket];
+  if (!tips) return null;
+  if (frame.kind === "ack") return tips[ackKey(frame.packet_id, signerHandle(frame))] || null;
+  return tips[signerHandle(frame)] || null;
+}
+
+function heldRecord(chain, frame) {
+  const records = chain && chain.records && chain.records[chainBucket(frame)];
+  if (!records) return null;
+  const record = records[frame.prev_hash];
+  if (!record || record.frame_hash !== frame.prev_hash) return null;
+  return record;
+}
+
+/**
+ * Forward unchanged bytes only when this hop holds the previous frame,
+ * or the empty-chain tip for a genesis prev_hash.
+ * Does not accept the frame and does not rewrite bytes.
+ */
+export function forwardFrame(chain, text) {
+  if (typeof text !== "string") return refused("frame json refused", "MALFORMED_JSON");
+  const checked = verifyFrameBytes(text);
+  if (!checked.ok) return { ...checked, forwarded: false };
+  let frame;
+  try {
+    frame = parseFrame(text);
+  } catch (err) {
+    return { ...refused(strictReason(err), err instanceof StrictJsonError ? err.code : "MALFORMED_JSON"), forwarded: false };
+  }
+  const tip = chainTip(chain, frame);
+  const tipHash = tip ? tip.hash : GENESIS;
+  const record = heldRecord(chain, frame);
+  if (frame.prev_hash === GENESIS) {
+    if (tip) return { ...refused("prev_hash does not match the previous frame", "BRIDGE-PREV-MISMATCH"), forwarded: false };
+    return { ok: true, reason: "", bytes: text, frame_hash: checked.frame_hash, forwarded: true, decryption_complete: false };
+  }
+  if (!record) {
+    return { ...refused("bridge does not hold the previous frame", "BRIDGE-PREV-UNHELD"), forwarded: false };
+  }
+  if (frame.prev_hash !== tipHash) {
+    return { ...refused("prev_hash does not match the previous frame", "BRIDGE-PREV-MISMATCH"), forwarded: false };
+  }
+  return { ok: true, reason: "", bytes: text, frame_hash: checked.frame_hash, forwarded: true, decryption_complete: false };
+}
+
 const CAP7_REAL = ["azgrid", "azcloak", "azvault", "azshift"];
 const CAP7_DECOY = ["azbooth", "azflag", "azstandby"];
 const CAP7_ORDER = ["azgrid", "azbooth", "azcloak", "azvault", "azshift", "azflag", "azstandby"];
@@ -904,7 +957,57 @@ function resolveL0Inner(input) {
   };
 }
 
-const BEARERS = ["lan", "wifi", "bluetooth", "rf", "photon", "am", "fm", "xm", "satellite"];
+export const CARRIERS = Object.freeze([
+  { id: "d2d_lan", bearer: "lan", readiness: "lands-first", transmit: true, ingress_only: false, held: false },
+  { id: "d2d_wifi", bearer: "wifi", readiness: "NOT-READY", transmit: true, ingress_only: false, held: false },
+  { id: "d2d_bluetooth", bearer: "bluetooth", readiness: "NOT-READY", transmit: true, ingress_only: false, held: false },
+  { id: "d2d_rf", bearer: "rf", readiness: "NOT-READY", transmit: true, ingress_only: false, held: false },
+  { id: "d2d_photon", bearer: "photon", readiness: "NOT-READY", transmit: true, ingress_only: false, held: false },
+  { id: "d2d_nfc", bearer: "nfc", readiness: "NOT-READY", transmit: true, ingress_only: false, held: false },
+  { id: "d2d_serial", bearer: "serial", readiness: "NOT-READY", transmit: true, ingress_only: false, held: false },
+  { id: "usb_drop", bearer: "usb", readiness: "NOT-READY", transmit: true, ingress_only: false, held: false },
+  { id: "sd_card", bearer: "sd", readiness: "NOT-READY", transmit: true, ingress_only: false, held: false },
+  { id: "am", bearer: "am", readiness: "NOT-READY", transmit: false, ingress_only: true, held: false },
+  { id: "fm", bearer: "fm", readiness: "NOT-READY", transmit: false, ingress_only: true, held: false },
+  { id: "sat_rx", bearer: "sat_rx", readiness: "NOT-READY", transmit: false, ingress_only: true, held: false },
+  {
+    id: "xm_sdars",
+    bearer: "xm",
+    readiness: "NOT-READY",
+    transmit: false,
+    ingress_only: true,
+    held: true,
+    armed: false,
+    enabled: false,
+    radio_presence: false,
+    spend: false,
+    sku: false,
+    paid_ok: false,
+    purchased: false,
+    plan: false,
+    checkout: false,
+  },
+  {
+    id: "satellite_relay",
+    bearer: "satellite",
+    readiness: "NOT-READY",
+    transmit: false,
+    ingress_only: false,
+    held: true,
+    armed: false,
+    enabled: false,
+    radio_presence: false,
+    spend: false,
+    sku: false,
+    paid_ok: false,
+    purchased: false,
+    plan: false,
+    checkout: false,
+  },
+]);
+
+const BEARERS = CARRIERS.map((row) => row.bearer);
+export { BEARERS };
 
 export function checkManifest(manifest) {
   if (!manifest || manifest.v !== "AZN-NODE-MANIFEST-1.0") return refused("unknown manifest");

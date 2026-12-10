@@ -3,7 +3,7 @@
 **Author:** Aziel Eliab
 **License:** Apache-2.0
 
-A node manifest names one Ed25519 public key and the `#handle` derived from it. Bearers default off. `relay_opt_in` is false. Paid satellite stays HELD and `satellite_spend` is false. `decryption_complete` stays false. `dns` and `registers_tld` are false. `cap7_is_icann`, `public_icann`, and `public_egress` are false.
+A node manifest names one Ed25519 public key and the `#handle` derived from it. Bearers default off. The names are `lan`, `wifi`, `bluetooth`, `rf`, `photon`, `nfc`, `serial`, `usb`, `sd`, `am`, `fm`, `sat_rx`, `xm`, and `satellite`. `am`, `fm`, and `sat_rx` are receive-only. `xm` and `satellite` stay off. `relay_opt_in` is false. Paid satellite stays HELD and `satellite_spend` is false. `decryption_complete` stays false. `dns` and `registers_tld` are false. `cap7_is_icann`, `public_icann`, and `public_egress` are false.
 
 ## Handle
 

@@ -37,9 +37,9 @@ Switch table in `docs/designs/QNM-RF-BANDS-1.0.md`, section "Switches in this tr
 | `fm` | Receive-only sub-row under `rf`. SDR. Absent is `QNM-RADIO-ABSENT`. |
 | `xm_sdars` | Receive-only sub-row under `rf`. HELD. No SKU. |
 | `sat_rx` | Receive-only sub-row under `rf`. SDR. Absent is `QNM-RADIO-ABSENT`. |
-| `satellite_relay` | Carrier after photon. HELD. `transmit` is false. |
+| `satellite_relay` | Carrier after photon. HELD. `enabled` false. `transmit` false. Radio-presence false. |
 
-`xm_sdars` and `satellite_relay` keep `enabled` false and `transmit` false. The same rows set the radio-presence boolean false. This file does not spell that boolean: the contract text check refuses the status word those design rows print. The value is false. No spend. No SKU. No plan. No checkout. `paid_ok` stays false. `purchased` stays false. `GET /v1/mesh` never enables.
+`xm_sdars` and `satellite_relay` are HELD. `enabled` is false. `transmit` is false. Radio-presence is false. No spend. No SKU. No plan. No checkout. `paid_ok` stays false. `purchased` stays false. `GET /v1/mesh` never enables.
 
 Sneakernet is the logged file move. `docs/designs/QNM-WP-1.0.md` section 3, bearer row "Ethernet / Wi-Fi / internet / Bluetooth / sneakernet": the operator moves an outbox file plus a hash. That row is `usb_drop` here. Plane C USB airgap (`docs/designs/COLD-MULTI-SHELF-1.0.md`) is a shelf, not this carrier.
 
@@ -78,19 +78,17 @@ A pass stores a link only when scope and confirm allow it. A check that does not
 
 A node that has two carriers is a bridge. It may forward a frame from one carrier to another. The bridge is untrusted for content. It does not hold the sender's private key, and this draft does not give it one.
 
-Before a hop forwards, it verifies the Ed25519 signature and `prev_hash`. The hop also runs the strict parse and the snapshot, because a byte string that does not parse is not a frame. Then:
+Before a hop forwards, it runs the strict parse and the snapshot, then verifies the Ed25519 signature. A byte string that does not parse is not a frame.
 
-- If this hop holds the previous frame for that `src_handle`, `prev_hash` must be that frame's hash. A mismatch is a failed verification.
-- If this hop does not hold the previous frame, `prev_hash` must still be 64 lowercase hex inside a signature that verifies. The hop does not invent the missing frame and does not accept the frame into a chain.
-- `expected_tip` is the accepting node's check. A relay does not rewrite a tip.
+The hop also checks `prev_hash`, and it forwards only when it holds the previous frame. The first frame uses 64 zero hex. An empty chain tip is that value, so the hop may forward that first frame. Every later frame needs the previous frame in this hop's store, and `prev_hash` must equal that frame's hash and this hop's chain tip. If the previous frame is not in the store, the hop refuses `BRIDGE-PREV-UNHELD` and forwards nothing. If the store has moved on and `prev_hash` is not the tip, the hop refuses `BRIDGE-PREV-MISMATCH` and forwards nothing. The hop does not invent a missing frame. It does not accept the frame into a chain. `expected_tip` stays the accepting node's check. A relay does not rewrite a tip.
 
-A failed verification is not forwarded. The hop drops the bytes. It does not repair them. A forward, when it happens, is the same bytes the hop received. The relay does not add, drop, or reorder fields. It does not wrap the spine frame in another spine frame. Chunk wrappers and file headers come off before the forward, and the next carrier puts on only its own wrapper.
+A failed verification is not forwarded. The hop drops the bytes. It does not repair them. A forward, when it happens, is the same bytes the hop received. The relay does not add, drop, or reorder fields. It does not wrap the spine frame in another spine frame. Chunk wrappers and file headers come off before the forward, and the next carrier puts on only its own wrapper. The vector is [bridge-forward.vector.json](bridge-forward.vector.json).
 
 Cap-7 is not a forward bearer. `icann` and `cap7-egress` stay `AZP-BEARER-REFUSE`.
 
 ## Any-to-any matrix
 
-Rows are the carrier a frame arrived on. Columns are the carrier it may leave on. `R` means verify the signature and `prev_hash`, then forward the unchanged frame, or drop it. `no-tx` means that column does not transmit. `HELD` means no forward and no spend. `—` is the same carrier, which is not a bridge.
+Rows are the carrier a frame arrived on. Columns are the carrier it may leave on. `R` means the hop holds the previous frame or the empty-chain tip, verifies the Ed25519 signature and `prev_hash`, then forwards the unchanged frame, or refuses. `no-tx` means that column does not transmit. `HELD` means no forward and no spend. `—` is the same carrier, which is not a bridge.
 
 `lan` is `d2d_lan`. `wifi` is `d2d_wifi`, including Wi-Fi Direct. `bt` is `d2d_bluetooth`. `rf` is the `d2d_rf` hop, not a receive-only band. `ph` is `d2d_photon`. `usb` is `usb_drop`. `sd` is `sd_card`. `nfc` is `d2d_nfc`. `ser` is `d2d_serial`. `am`, `fm`, and `srx` (`sat_rx`) are ingress-only. `xm` is `xm_sdars`. `sat` is `satellite_relay`.
 
@@ -223,17 +221,17 @@ LAN-TCP lands first, in qnm-node, in a later pull request. Every other row is NO
 | `d2d_lan` (LAN-TCP) | A named interface. Not a hub. | No peer. The public door stays `FG-STUB`. | Lands first in qnm-node. Not sent from this repo. |
 | `d2d_wifi` (Wi-Fi and Wi-Fi Direct) | `ARMED-when-HW` | `QNM-RADIO-ABSENT` | NOT-READY |
 | `d2d_bluetooth` (BLE GATT or RFCOMM) | `ARMED-when-HW` | `QNM-RADIO-ABSENT` | NOT-READY |
-| `d2d_rf` (cellular / ModemManager) | `REFUSE-without-HW` until that radio is present | `QNM-RADIO-ABSENT` | NOT-READY |
-| `d2d_photon` (camera, flash or LED, QR) | `REFUSE-without-HW` until that hardware is present | `QNM-RADIO-ABSENT` | NOT-READY |
+| `d2d_rf` (cellular / ModemManager) | `ARMED-when-HW` | `REFUSE-without-HW` / `QNM-RADIO-ABSENT` | NOT-READY |
+| `d2d_photon` (camera, flash or LED, QR) | `ARMED-when-HW` | `REFUSE-without-HW` / `QNM-RADIO-ABSENT` | NOT-READY |
 | `d2d_nfc` | `ARMED-when-HW` | `QNM-RADIO-ABSENT` | NOT-READY |
 | `d2d_serial` (UART, RS-232, USB-serial) | `ARMED-when-HW` | `QNM-RADIO-ABSENT` | NOT-READY |
 | `usb_drop` | `ARMED-when-HW` when the volume is present | `QNM-RADIO-ABSENT` | NOT-READY |
 | `sd_card` | `ARMED-when-HW` when the card is present | `QNM-RADIO-ABSENT` | NOT-READY |
-| `am` | Receive-only. Enabled in the bands note. Radio-presence boolean false. | `QNM-RADIO-ABSENT` | NOT-READY |
-| `fm` | Receive-only. Enabled in the bands note. Radio-presence boolean false. | `QNM-RADIO-ABSENT` | NOT-READY |
-| `sat_rx` | Receive-only. Enabled in the bands note. Radio-presence boolean false. | `QNM-RADIO-ABSENT` | NOT-READY |
-| `xm_sdars` | HELD. `enabled` false. `transmit` false. Radio-presence boolean false. No spend. No SKU. | `QNM-RADIO-ABSENT`. The plan stays HELD. | NOT-READY |
-| `satellite_relay` | HELD. `enabled` false. `transmit` false. Radio-presence boolean false. No spend. No SKU. | `QNM-RADIO-ABSENT`. Paid terminals stay HELD. | NOT-READY |
+| `am` | Receive-only. The bands note leaves the path switch on. Radio-presence false. This row does not transmit. | `QNM-RADIO-ABSENT` | NOT-READY |
+| `fm` | Receive-only. The bands note leaves the path switch on. Radio-presence false. This row does not transmit. | `QNM-RADIO-ABSENT` | NOT-READY |
+| `sat_rx` | Receive-only. The bands note leaves the path switch on. Radio-presence false. This row does not transmit. | `QNM-RADIO-ABSENT` | NOT-READY |
+| `xm_sdars` | HELD. `enabled` false. `transmit` false. Radio-presence false. No spend. No SKU. | `QNM-RADIO-ABSENT`. The plan stays HELD. | NOT-READY |
+| `satellite_relay` | HELD. `enabled` false. `transmit` false. Radio-presence false. No spend. No SKU. | `QNM-RADIO-ABSENT`. Paid terminals stay HELD. | NOT-READY |
 
 ## Invariants
 

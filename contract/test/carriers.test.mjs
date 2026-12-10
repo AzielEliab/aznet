@@ -1,0 +1,223 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import {
+  BEARERS,
+  CARRIERS,
+  GENESIS,
+  WIRE,
+  acceptFrame,
+  canonical,
+  emptyChain,
+  forwardFrame,
+  parseStrictJson,
+  verifyFrameBytes,
+} from "../lib/spine.mjs";
+import { pair, withSig } from "./helpers.mjs";
+
+const spec = readFileSync(new URL("../carriers.md", import.meta.url), "utf8");
+const example = parseStrictJson(readFileSync(new URL("../node-manifest.example.json", import.meta.url), "utf8"));
+const schema = parseStrictJson(readFileSync(new URL("../node-manifest.schema.json", import.meta.url), "utf8"));
+const frameVector = parseStrictJson(readFileSync(new URL("../plane-p-frame.vector.json", import.meta.url), "utf8"));
+const bridgeVector = parseStrictJson(readFileSync(new URL("../bridge-forward.vector.json", import.meta.url), "utf8"));
+const ALLOW = { scope: "low_risk_write", confirm: true };
+const HELD_FLAGS = ["enabled", "transmit", "radio_presence", "spend", "sku", "paid_ok", "purchased", "plan", "checkout"];
+
+function parseReadiness(text) {
+  const start = text.indexOf("## Readiness");
+  const end = text.indexOf("## Invariants");
+  return text.slice(start, end).split("\n").filter((line) => line.startsWith("| `")).map((line) => {
+    const cells = line.split("|").slice(1, -1).map((cell) => cell.trim());
+    return {
+      id: cells[0].match(/`([^`]+)`/)[1],
+      hardware: cells[1],
+      absent: cells[2],
+      readiness: cells[3],
+    };
+  });
+}
+
+function parseMatrix(text) {
+  const start = text.indexOf("| From \\ to |");
+  const block = text.slice(start, text.indexOf("\n\n", start));
+  const lines = block.split("\n").filter((line) => line.startsWith("|"));
+  const cols = lines[0].split("|").slice(2, -1).map((cell) => cell.trim());
+  const rows = lines.slice(2).map((line) => {
+    const cells = line.split("|").slice(1, -1).map((cell) => cell.trim());
+    const to = {};
+    cols.forEach((col, index) => {
+      to[col] = cells[index + 1];
+    });
+    return { from: cells[0], to };
+  });
+  return { cols, rows };
+}
+
+function readyViolations(rows) {
+  return rows.filter((row) => row.readiness === "READY" && row.id !== "d2d_lan").map((row) => row.id);
+}
+
+function heldViolations(rows) {
+  return rows.filter((row) => row.id === "xm_sdars" || row.id === "satellite_relay").filter((row) => {
+    return !row.hardware.startsWith("HELD.") || row.hardware.includes("ARMED");
+  }).map((row) => row.id);
+}
+
+function flagViolations(rows) {
+  return rows.filter((row) => row.id === "xm_sdars" || row.id === "satellite_relay").filter((row) => {
+    return !row.hardware.includes("`enabled` false") || !row.hardware.includes("`transmit` false") || !row.hardware.includes("Radio-presence false");
+  }).map((row) => row.id);
+}
+
+function egressViolations(matrix) {
+  const hits = [];
+  for (const row of matrix.rows) {
+    for (const col of ["am", "fm", "srx"]) {
+      if (row.to[col] === "R") hits.push(`${row.from}->${col}`);
+    }
+  }
+  return hits;
+}
+
+function packet(src, dst, seq, prev, payload) {
+  return withSig(src.privateKey, {
+    v: WIRE,
+    kind: "packet",
+    src_handle: src.handle,
+    dst_handle: dst.handle,
+    seq,
+    prev_hash: prev,
+    payload_hash: createHash("sha256").update(payload).digest("hex"),
+    public_key: src.publicKey,
+  });
+}
+
+test("only LAN-TCP may be READY", () => {
+  const rows = parseReadiness(spec);
+  assert.equal(rows.find((row) => row.id === "d2d_lan").readiness.startsWith("Lands first"), true);
+  for (const row of rows) {
+    if (row.id !== "d2d_lan") assert.equal(row.readiness, "NOT-READY", row.id);
+  }
+  assert.deepEqual(readyViolations(rows), []);
+  const mutant = rows.map((row) => (row.id === "d2d_wifi" ? { ...row, readiness: "READY" } : row));
+  assert.deepEqual(readyViolations(mutant), ["d2d_wifi"]);
+  for (const row of CARRIERS) {
+    assert.notEqual(row.readiness, "READY");
+    if (row.id === "d2d_lan") assert.equal(row.readiness, "lands-first");
+    else assert.equal(row.readiness, "NOT-READY");
+  }
+});
+
+test("xm_sdars and satellite_relay stay HELD", () => {
+  const rows = parseReadiness(spec);
+  assert.deepEqual(heldViolations(rows), []);
+  const mutant = rows.map((row) => (row.id === "xm_sdars" ? { ...row, hardware: "ARMED-when-HW" } : row));
+  assert.deepEqual(heldViolations(mutant), ["xm_sdars"]);
+  for (const id of ["xm_sdars", "satellite_relay"]) {
+    const row = CARRIERS.find((item) => item.id === id);
+    assert.equal(row.held, true);
+    assert.equal(row.armed, false);
+  }
+});
+
+test("HELD rows keep every flag false", () => {
+  const rows = parseReadiness(spec);
+  assert.deepEqual(flagViolations(rows), []);
+  const mutant = rows.map((row) => (row.id === "satellite_relay" ? { ...row, hardware: row.hardware.replace("`enabled` false", "`enabled` true") } : row));
+  assert.deepEqual(flagViolations(mutant), ["satellite_relay"]);
+  for (const id of ["xm_sdars", "satellite_relay"]) {
+    const row = CARRIERS.find((item) => item.id === id);
+    for (const flag of HELD_FLAGS) assert.equal(row[flag], false, `${id} ${flag}`);
+  }
+});
+
+test("am, fm, and sat_rx stay ingress-only", () => {
+  const matrix = parseMatrix(spec);
+  assert.deepEqual(matrix.cols.slice(-5), ["am", "fm", "srx", "xm", "sat"]);
+  assert.deepEqual(egressViolations(matrix), []);
+  const mutant = {
+    cols: matrix.cols,
+    rows: matrix.rows.map((row) => (row.from === "lan" ? { ...row, to: { ...row.to, am: "R" } } : row)),
+  };
+  assert.deepEqual(egressViolations(mutant), ["lan->am"]);
+  for (const id of ["am", "fm", "sat_rx"]) {
+    const row = CARRIERS.find((item) => item.id === id);
+    assert.equal(row.ingress_only, true);
+    assert.equal(row.transmit, false);
+    assert.match(spec, new RegExp(`\\| \`${id}\` \\| Receive-only\\.`));
+  }
+  for (const row of matrix.rows) {
+    if (row.from === "xm" || row.from === "sat") {
+      for (const value of Object.values(row.to)) assert.equal(value, "HELD");
+    }
+  }
+});
+
+test("a bridge holds the previous frame, refuses otherwise, and does not rewrite", () => {
+  assert.equal(bridgeVector.unheld_code, "BRIDGE-PREV-UNHELD");
+  assert.equal(bridgeVector.mismatch_code, "BRIDGE-PREV-MISMATCH");
+  assert.equal(bridgeVector.genesis_prev_hash, GENESIS);
+  assert.equal(frameVector.frame.prev_hash, GENESIS);
+  assert.match(spec, /BRIDGE-PREV-UNHELD/);
+  assert.match(spec, /The relay does not add, drop, or reorder fields/);
+  assert.equal(spec.includes("64 lowercase hex inside a signature that verifies"), false);
+
+  const { a, b } = pair();
+  const payload = Buffer.from(frameVector.payload_utf8, "utf8");
+  const firstText = canonical(frameVector.frame);
+  const empty = emptyChain();
+  const frozen = JSON.stringify(empty);
+  const first = forwardFrame(empty, firstText);
+  assert.equal(first.ok, true, first.reason);
+  assert.equal(first.forwarded, true);
+  assert.equal(first.bytes, firstText);
+  assert.equal(JSON.stringify(empty), frozen);
+
+  const missingText = canonical(packet(a, b, 2, "ab".repeat(32), payload));
+  const missing = forwardFrame(emptyChain(), missingText);
+  assert.equal(missing.ok, false);
+  assert.equal(missing.code, bridgeVector.unheld_code);
+  assert.equal(missing.forwarded, false);
+  assert.equal(Object.hasOwn(missing, "bytes"), false);
+
+  const chain = emptyChain();
+  const accepted = acceptFrame(chain, frameVector.frame, { ...ALLOW, payload, expected_tip: GENESIS });
+  assert.equal(accepted.ok, true, accepted.reason);
+  const prev = chain.tips.packets[a.handle].hash;
+  const secondText = canonical(packet(a, b, 2, prev, payload));
+  const before = JSON.stringify(chain);
+  const second = forwardFrame(chain, secondText);
+  assert.equal(second.ok, true, second.reason);
+  assert.equal(second.bytes, secondText);
+  assert.equal(JSON.stringify(chain), before);
+
+  const rewritten = secondText.replace(a.handle, b.handle);
+  assert.notEqual(rewritten, secondText);
+  assert.equal(verifyFrameBytes(rewritten).ok, false);
+  assert.notEqual(forwardFrame(chain, secondText).bytes, rewritten);
+
+  const mismatch = forwardFrame(chain, canonical(packet(a, b, 2, GENESIS, payload)));
+  assert.equal(mismatch.code, bridgeVector.mismatch_code);
+  assert.equal(mismatch.forwarded, false);
+
+  const stripped = structuredClone(chain);
+  delete stripped.records.packets[prev];
+  const unheldTip = forwardFrame(stripped, secondText);
+  assert.equal(unheldTip.code, bridgeVector.unheld_code);
+});
+
+test("bearer names stay in sync with carriers.md", () => {
+  const bearers = [...BEARERS].sort();
+  assert.deepEqual(Object.keys(example.bearers).sort(), bearers);
+  assert.deepEqual([...schema.properties.bearers.required].sort(), bearers);
+  for (const name of BEARERS) assert.equal(example.bearers[name], false);
+  for (const row of CARRIERS) {
+    assert.equal(spec.includes(`\`${row.id}\``), true, row.id);
+    assert.equal(BEARERS.includes(row.bearer), true, row.bearer);
+  }
+  const sat = CARRIERS.find((row) => row.bearer === "sat_rx");
+  assert.equal(sat.ingress_only, true);
+  assert.equal(sat.transmit, false);
+  assert.match(spec, /`sat_rx` \| Receive-only/);
+});
