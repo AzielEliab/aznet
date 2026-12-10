@@ -7,9 +7,9 @@ L0 is both the AZnet sidenet and the hub sites / FragGate path. Resolution tries
 
 Cap-7 names do not use that fallback. On a Cap-7 answer the field is `cap7_resolves_to_hub`, and it stays false. The hub fallback does not use that field. Its `answer_scope` is `hub-sites-fraggate`, and the answer carries a receipt whose `receipt_hash` is the four-field hash of the fallback.
 
-A Cap-7 decoy (`azbooth`, `azflag`, `azstandby`) is marked `decoy: true`. `azflag`, `azstandby`, `azcloak`, `azvault`, and `azshift` also set `pairing_required` and refuse until `paired` is true. `azgrid.az.aziel` is refused. A name is one label, `label.az`, or `label.aziel`. Each label is only `a-z`, `0-9`, and hyphen, in DNS label shape. NUL, zero-width characters, and fullwidth letters are refused. They do not fall back to the hub and they do not get a receipt.
+A Cap-7 decoy (`azbooth`, `azflag`, `azstandby`) is marked `decoy: true`. `azflag`, `azstandby`, `azcloak`, `azvault`, and `azshift` also set `pairing_required` and refuse until `paired` is true. `azgrid.az.aziel` is refused. A query is one label, `label.az`, or `label.aziel`. After validation the label contains only `[a-z0-9-]`. The dots are separators, not part of the label. BOM, NBSP, tab, newline, and other space are refused, not trimmed. Non-ASCII is refused, including a Kelvin sign that would otherwise alias `azcloak`. `xn--` labels are refused. Arrays and other non-strings are refused. They do not fall back to the hub and they do not get a receipt.
 
-The fallback receipt is a hash of that decision. It has no Ed25519 signature. `prev_hash` on it is the caller-supplied `prevHash` when that value is 64 lowercase hex, otherwise 64 zero hex. `receipt_hash` is a separate four-field hash.
+The fallback receipt records that validated label, not the raw query. The receipt is a hash of that decision. It has no Ed25519 signature. `prev_hash` on it is the caller-supplied `prevHash` when that value is 64 lowercase hex, otherwise 64 zero hex. `receipt_hash` is a separate four-field hash.
 
 | Order | Path | When |
 | --- | --- | --- |

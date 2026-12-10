@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   acceptFrame,
+  parseStrictJson,
   b64urlEncode,
   canonical,
   canonicalBytes,
@@ -17,7 +18,7 @@ import {
 } from "../lib/spine.mjs";
 import { pair, withSig } from "./helpers.mjs";
 
-const vector = JSON.parse(readFileSync(new URL("../plane-p-frame.vector.json", import.meta.url), "utf8"));
+const vector = parseStrictJson(readFileSync(new URL("../plane-p-frame.vector.json", import.meta.url), "utf8"));
 const ALLOW = { scope: "low_risk_write", confirm: true };
 
 function generated() {
@@ -42,7 +43,7 @@ function packet(src, dst, seq, prev, payload) {
 }
 
 test("the ack vector matches the test seed and is accepted for that packet", () => {
-  const ackVector = JSON.parse(readFileSync(new URL("../plane-p-ack.vector.json", import.meta.url), "utf8"));
+  const ackVector = parseStrictJson(readFileSync(new URL("../plane-p-ack.vector.json", import.meta.url), "utf8"));
   const { a, b } = pair();
   const payload = Buffer.from(ackVector.payload_utf8, "utf8");
   const body = { ...ackVector.ack };
@@ -130,8 +131,10 @@ test("the first frame must use the genesis prev, uppercase hex is refused, and s
     public_key: src.publicKey,
   });
   assert.equal(verifyFrame(same, { payload }).reason, "source and destination are the same handle");
+  const zero = packet(src, generated(), 0, GENESIS, payload);
+  assert.equal(verifyFrame(zero, { payload }).reason, "sequence must start at 1");
   const huge = packet(src, generated(), 2 ** 53, GENESIS, payload);
-  assert.equal(verifyFrame(huge, { payload }).reason, "sequence must start at 1");
+  assert.equal(verifyFrame(huge, { payload }).reason, "unsafe integer");
 });
 
 function ack(signer, to, seq, prev, payloadHash, packetId, ackLevel) {

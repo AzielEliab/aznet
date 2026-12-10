@@ -64,6 +64,31 @@ test("cap-7 does not fall back, decoys are marked, and pairing is a gate", () =>
   assert.equal(cloak.pairing_required, true);
 });
 
+test("whitespace, non-ASCII, xn--, and non-strings are refused", () => {
+  const hostile = [
+    " garden.aziel",
+    "garden.aziel\n",
+    "garden.aziel\t",
+    "\uFEFFgarden.aziel",
+    "garden\u00A0.aziel",
+    "gar\tden.aziel",
+    "azcloa\u212A",
+    "xn--azgrid.aziel",
+  ];
+  for (const query of hostile) {
+    const answer = resolveL0({ sidenetAvailable: false, query });
+    assert.equal(answer.ok, false, JSON.stringify(query));
+    assert.equal(answer.path, undefined);
+    assert.equal(answer.receipt, undefined);
+  }
+  assert.equal(resolveL0({ sidenetAvailable: true, query: "azcloa\u212A" }).path, undefined);
+  for (const input of [null, ["garden.aziel"], { query: ["garden.aziel"] }, { query: { toString() { throw new Error("boom"); } } }]) {
+    const answer = resolveL0(input);
+    assert.equal(answer.ok, false);
+    assert.equal(answer.reason, "name refused");
+  }
+});
+
 test("NUL, zero-width, and fullwidth names do not fall back", () => {
   for (const query of ["garden\u0000.aziel", "gar\u200bden.aziel", "\uFF47arden.aziel"]) {
     const answer = resolveL0({ sidenetAvailable: false, query });
@@ -79,6 +104,8 @@ test("fallback prevHash is separate from the four-field hash", () => {
   const withPrev = resolveL0({ sidenetAvailable: false, query: "garden.aziel", prevHash: supplied });
   const plain = resolveL0({ sidenetAvailable: false, query: "garden.aziel" });
   const upper = resolveL0({ sidenetAvailable: false, query: "garden.aziel", prevHash: supplied.toUpperCase() });
+  assert.equal(withPrev.label, "garden");
+  assert.equal(withPrev.receipt.four_field.request, "garden");
   assert.equal(withPrev.receipt.prev_hash, supplied);
   assert.equal(plain.receipt.prev_hash, "0".repeat(64));
   assert.equal(upper.receipt.prev_hash, "0".repeat(64));

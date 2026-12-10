@@ -20,5 +20,3 @@ Nothing here turns a bearer on. Relay opt-in defaults off. One bootstrap address
 | Drift check | [drift-check.md](drift-check.md) | [pins.json](pins.json) |
 
 Checks: `node --test contract/test/*.test.mjs` from the repo root, then `node contract/drift-check.mjs`. No network.
-
-Spine notes: [AZnet Design Spine v0.2](https://cursor.com/canvas/store-3b1442f7-e91f-4842-af1e-019b05d9692a/913f2901-bb6d-4eb9-86b6-e68334cfd55e).

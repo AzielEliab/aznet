@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { checkManifest, handleFromPublicKey, keyFromSeed } from "../lib/spine.mjs";
+import { checkManifest, handleFromPublicKey, keyFromSeed, parseStrictJson } from "../lib/spine.mjs";
 
-const manifest = JSON.parse(readFileSync(new URL("../node-manifest.example.json", import.meta.url), "utf8"));
+const manifest = parseStrictJson(readFileSync(new URL("../node-manifest.example.json", import.meta.url), "utf8"));
 
 test("published test vector derives the handle", () => {
   const key = keyFromSeed(Buffer.from("0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20", "hex"));
