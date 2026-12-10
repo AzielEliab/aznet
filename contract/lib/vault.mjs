@@ -37,6 +37,7 @@ export const SHELF_MIN = 3;
 export const STATUS = "NOT-READY";
 
 const AZNET_NAMES = new Set(["packet_hash", "frame_hash", "ack_hashes"]);
+const HASH_ENTRY_KEYS = ["hex", "name", "rule", "side"];
 const RECEIPT_KEYS = new Set([
   "v",
   "author",
@@ -224,6 +225,33 @@ function storeCipher(input) {
   if (!ciphertextOk(input.ciphertext)) return refuse("AZN-VAULT-CIPHERTEXT-MUTATED");
   if (Object.hasOwn(input, "stored") && input.stored !== input.ciphertext) return refuse("AZN-VAULT-CIPHERTEXT-MUTATED");
   return pass({ ciphertext: input.ciphertext });
+}
+
+function hashEntryShape(entry) {
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return false;
+  let names;
+  try {
+    if (Object.getOwnPropertySymbols(entry).length > 0) return false;
+    names = Object.getOwnPropertyNames(entry);
+  } catch {
+    return false;
+  }
+  if (names.includes("__proto__") || names.includes("constructor")) return false;
+  const proto = Object.getPrototypeOf(entry);
+  if (proto !== Object.prototype && proto !== null) return false;
+  const enumerable = [];
+  for (const key of names) {
+    let desc;
+    try {
+      desc = Object.getOwnPropertyDescriptor(entry, key);
+    } catch {
+      return false;
+    }
+    if (!desc || typeof desc.get === "function" || typeof desc.set === "function" || !desc.enumerable) return false;
+    enumerable.push(key);
+  }
+  enumerable.sort();
+  return enumerable.length === HASH_ENTRY_KEYS.length && enumerable.every((key, index) => key === HASH_ENTRY_KEYS[index]);
 }
 
 export function labelHash(entry) {
@@ -432,6 +460,9 @@ function receiptFields(body) {
     ["frame_hash", body.frame_hash],
     ["ack_hashes", sha256Hex(canonicalBytes(body.ack_hashes))],
   ];
+  for (let i = 0; i < body.hashes.length; i += 1) {
+    if (!hashEntryShape(body.hashes[i])) return refuse("AZN-VAULT-LINKAGE");
+  }
   for (let i = 0; i < expect.length; i += 1) {
     const entry = body.hashes[i];
     const labeled = labelHash(entry);
@@ -457,6 +488,11 @@ export function commitReceipt(spool, receipt, options = {}) {
   if (!gate.ok) return gate;
   const key = needKey(options);
   if (!key.ok) return key;
+  if (receipt && Array.isArray(receipt.hashes)) {
+    for (const entry of receipt.hashes) {
+      if (!hashEntryShape(entry)) return refuse("AZN-VAULT-LINKAGE");
+    }
+  }
   const snap = snapshotData(receipt);
   if (!snap.ok) return snap;
   const body = snap.value;
@@ -512,6 +548,7 @@ export function releaseSpool(spool, query, options = {}) {
     denied.ordering_guard = true;
     return denied;
   }
+  if (!spool.handoffs || !Object.hasOwn(spool.handoffs, id)) return refuse("AZN-VAULT-RECEIPT-UNBOUND");
   delete spool.packets[id];
   return pass({ deleted: true, ordering_guard: true, self_attested: true, linkage: LINKAGE });
 }

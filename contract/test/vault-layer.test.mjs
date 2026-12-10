@@ -721,9 +721,136 @@ test("a re-hold after release is not deleted by the stale receipt", () => {
   assert.equal(Object.hasOwn(spool.packets, id), false);
   assert.equal(spool.handoffs[id], handoff);
   assert.equal(handoff.ciphertext, CIPHER);
+  spool.packets[id] = {
+    packet_hash: vector.packet_hash,
+    frame_hash: vector.frame_hash,
+    ciphertext: "other-ciphertext",
+  };
   const released = releaseSpool(spool, packetBody(), gate());
-  assert.equal(released.code, "AZN-VAULT-SPOOL-MISS");
-  assert.equal(Object.hasOwn(spool.packets, id), false);
+  assert.equal(released.code, "AZN-VAULT-REHOLD");
+  assert.equal(spool.packets[id].ciphertext, "other-ciphertext");
+  assert.equal(spool.handoffs[id].ciphertext, CIPHER);
+});
+
+test("release refuses a planted packet whose ciphertext digest does not match", () => {
+  const spool = admittedSpool();
+  const id = packetId();
+  assert.equal(commitReceipt(spool, minted().receipt, gate()).ok, true);
+  const planted = {
+    packet_hash: vector.packet_hash,
+    frame_hash: vector.frame_hash,
+    ciphertext: "other-ciphertext",
+  };
+  spool.packets[id] = planted;
+  const released = releaseSpool(spool, packetBody(), gate());
+  assert.equal(released.code, "AZN-VAULT-REHOLD");
+  assert.equal(released.decryption_complete, false);
+  assert.equal(spool.packets[id], planted);
+  assert.equal(planted.ciphertext, "other-ciphertext");
+});
+
+function spoolBytes(spool) {
+  return JSON.stringify({
+    packets: spool.packets,
+    handoffs: spool.handoffs,
+    receipts: spool.receipts,
+    tiers: spool.tiers,
+  });
+}
+
+test("nested hash entries reject extra keys and the spool stays byte-identical", () => {
+  function nest(index, extra) {
+    const spool = admittedSpool();
+    const before = spoolBytes(spool);
+    const receipt = minted().receipt;
+    receipt.hashes[index] = { ...receipt.hashes[index], ...extra };
+    const got = commitReceipt(spool, rebind(receipt), gate());
+    assert.equal(got.code, "AZN-VAULT-LINKAGE");
+    assert.equal(got.ok, false);
+    assert.equal(spoolBytes(spool), before);
+    assert.equal(commitReceipt(spool, minted().receipt, gate()).ok, true);
+  }
+  nest(0, { signature: "x", signed_by: "x" });
+  nest(0, { sig: "x", key_id: "x" });
+  nest(3, { signature: "x", signed_by: "x" });
+  nest(3, { sig: "x", key_id: "x" });
+  const spool = admittedSpool();
+  const before = spoolBytes(spool);
+  const receipt = minted().receipt;
+  const renamed = { ...receipt.hashes[0] };
+  delete renamed.name;
+  renamed.Name = renamed.hex ? receipt.hashes[0].name : "packet_hash";
+  receipt.hashes[0] = renamed;
+  assert.equal(commitReceipt(spool, rebind(receipt), gate()).code, "AZN-VAULT-LINKAGE");
+  assert.equal(spoolBytes(spool), before);
+  const proto = minted().receipt;
+  Object.defineProperty(proto.hashes[3], "__proto__", {
+    value: { extra: true },
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(proto.hashes[3], "constructor", {
+    value: "no",
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+  const open = admittedSpool();
+  const frozen = spoolBytes(open);
+  assert.equal(commitReceipt(open, rebind(proto), gate()).code, "AZN-VAULT-LINKAGE");
+  assert.equal(spoolBytes(open), frozen);
+});
+
+test("receipt assembly, charset, tier acl, and receipt field checks refuse", () => {
+  const base = {
+    packet_hash: vector.packet_hash,
+    frame_hash: vector.frame_hash,
+    ack_hashes: [vector.ack_hash],
+    tier: "first_layer",
+    custodial_hex: vector.custodial_hex,
+    quarantine_hex: vector.quarantine_hex,
+  };
+  assert.equal(assembleReceipt({ ...base, ciphertext: "" }).code, "AZN-VAULT-CIPHERTEXT-ABSENT");
+  assert.equal(assembleReceipt({ ...base }).code, "AZN-VAULT-CIPHERTEXT-ABSENT");
+  for (const ciphertext of ["+", "/", "=", "ab+c", "ab/c", "ab=c", " ", "\uD800"]) {
+    const got = assembleReceipt({ ...base, ciphertext });
+    assert.equal(got.code, "AZN-VAULT-CIPHERTEXT-MUTATED", ciphertext);
+    assert.equal(got.receipt, undefined, ciphertext);
+  }
+  assert.equal(assembleReceipt({ ...base, ciphertext: "az.A_Z~09-" }).ok, true);
+
+  const tierSpool = admittedSpool();
+  assert.equal(promoteTier(tierSpool, place(), gate({ to: "midterm", tiers: operatorTiers() })).ok, true);
+  assert.equal(
+    promoteTier(tierSpool, place("midterm"), gate({ to: "historical_master", band: 200, tiers: operatorTiers() })).ok,
+    true,
+  );
+  const master = minted({ tier: "historical_master" }).receipt;
+  const denied = commitReceipt(tierSpool, master, gate({ band: 1 }));
+  assert.equal(denied.code, "AZN-VAULT-ACL-MASTER-ROLE");
+  assert.equal(Object.hasOwn(tierSpool.receipts, packetId()), false);
+  assert.equal(commitReceipt(tierSpool, master, gate({ band: 200 })).ok, true);
+
+  function fieldKill(mutate, code) {
+    const spool = admittedSpool();
+    const before = spoolBytes(spool);
+    const got = commitReceipt(spool, rebind(mutate(minted().receipt)), gate());
+    assert.equal(got.code, code);
+    assert.equal(spoolBytes(spool), before);
+  }
+  fieldKill((row) => ({ ...row, v: "OTHER" }), "AZN-VAULT-LINKAGE");
+  fieldKill((row) => ({ ...row, author: "Other" }), "AZN-VAULT-LINKAGE");
+  fieldKill((row) => ({ ...row, quarantine_durable: true }), "AZN-VAULT-QUARANTINE-NOT-DURABLE");
+  fieldKill((row) => ({ ...row, rehash: true }), "AZN-VAULT-HASH-RULE-CROSS");
+
+  const bare = heldSpool();
+  const id = packetId();
+  const packet = bare.packets[id];
+  bare.receipts[id] = minted().receipt;
+  const released = releaseSpool(bare, packetBody(), gate());
+  assert.equal(released.code, "AZN-VAULT-RECEIPT-UNBOUND");
+  assert.equal(bare.packets[id], packet);
 });
 
 test("killing checks for the ciphertext bind, the tier acl, and unknown receipt fields", () => {
