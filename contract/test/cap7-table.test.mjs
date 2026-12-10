@@ -127,6 +127,36 @@ test("a null row, a non-array reserved list, and a label getter are refused", ()
   assert.equal(checkCap7(counted).reason, "4 reserved slots");
 });
 
+test("array-like objects, symbol keys, iterators, and a lying toString are refused or ignored", () => {
+  const reservedLike = structuredClone(table);
+  reservedLike.per_node_aziel_slots.reserved = { 0: "ae", 1: "corpus", 2: "godlock", 3: "hdj", length: 4 };
+  assert.equal(checkCap7(reservedLike).reason, "4 reserved slots");
+  const entriesLike = structuredClone(table);
+  const fakeEntries = { length: entriesLike.entries.length };
+  entriesLike.entries.forEach((row, index) => {
+    fakeEntries[index] = row;
+  });
+  entriesLike.entries = fakeEntries;
+  assert.equal(checkCap7(entriesLike).reason, "exactly 7 names");
+  const symbol = structuredClone(table);
+  symbol.entries[0][Symbol.for("extra")] = 1;
+  assert.equal(checkCap7(symbol).reason, "unknown key");
+  const iterating = structuredClone(table);
+  iterating.entries[Symbol.iterator] = function* iterate() {
+    throw new Error("iterator");
+  };
+  assert.equal(checkCap7(iterating).ok, true, checkCap7(iterating).reason);
+  const lying = structuredClone(table);
+  const boxed = new String("other");
+  boxed.toString = () => "azgrid";
+  boxed.valueOf = () => "azgrid";
+  lying.entries[0].label = boxed;
+  assert.equal(checkCap7(lying).reason, "label refused");
+  const { proxy, revoke } = Proxy.revocable(structuredClone(table), {});
+  revoke();
+  assert.equal(checkCap7(proxy).reason, "unknown key");
+});
+
 test("a true resolves_to_hub is refused", () => {
   const broken = structuredClone(table);
   broken.entries[0].resolves_to_hub = true;

@@ -297,6 +297,7 @@ test("non-canonical number tokens are refused by Node and Python", () => {
     const chain = emptyChain();
     const stored = acceptFrameBytes(chain, text, allow(payload));
     assert.equal(stored.reason, "non-canonical number");
+    assert.equal(stored.code, "NONCANONICAL_NUMBER");
     assert.equal(Object.keys(chain.records.packets).length, 0);
   }
 });
@@ -310,7 +311,9 @@ test("duplicate keys are refused on the bytes path", () => {
   assert.notEqual(dup, text);
   assert.equal(verifyFrameBytes(dup, { payload }).reason, "duplicate json key");
   const chain = emptyChain();
-  assert.equal(acceptFrameBytes(chain, dup, allow(payload)).reason, "duplicate json key");
+  const storedDup = acceptFrameBytes(chain, dup, allow(payload));
+  assert.equal(storedDup.reason, "duplicate json key");
+  assert.equal(storedDup.code, "DUPLICATE_JSON_KEY");
   assert.equal(Object.keys(chain.records.packets).length, 0);
   const collapsed = JSON.parse(dup);
   assert.equal(collapsed.seq, 1);
@@ -376,12 +379,46 @@ test("toJSON does not replace the snapshotted frame", () => {
   };
   assert.equal(acceptFrame(emptyChain(), nested, allow(payload)).reason, "toJSON refused");
   assert.equal(nestedCalls, 0);
+  let seqCalls = 0;
+  const seqObject = {
+    ...body,
+    seq: {
+      toJSON() {
+        seqCalls += 1;
+        return 1;
+      },
+    },
+  };
+  assert.equal(acceptFrame(emptyChain(), seqObject, allow(payload)).reason, "toJSON refused");
+  assert.equal(seqCalls, 0);
+  const boxedChain = emptyChain();
+  const boxed = { ...body, seq: new Number(1) };
+  const unwrapped = acceptFrame(boxedChain, boxed, allow(payload));
+  assert.equal(unwrapped.ok, false);
+  assert.equal(unwrapped.reason, "frame json refused");
+  assert.equal(Object.keys(boxedChain.records.packets).length, 0);
   const hidden = { ...body };
   Object.defineProperty(hidden, "extra", { enumerable: true, writable: true, configurable: true, value: undefined });
   assert.equal(acceptFrame(emptyChain(), hidden, allow(payload)).reason, "frame json refused");
 });
 
+test("python refuses a duplicate key and a document past the depth cap", () => {
+  assert.equal(pythonStrict('{"a":1,"a":2}').detail, "DUPLICATE_JSON_KEY");
+  let deep = "0";
+  for (let i = 0; i < 40; i += 1) deep = `{"n":${deep}}`;
+  assert.equal(pythonStrict(deep).detail, "JSON_DEPTH");
+  let shallow = "0";
+  for (let i = 0; i < 32; i += 1) shallow = `{"n":${shallow}}`;
+  assert.equal(pythonStrict(shallow).ok, true);
+});
+
 test("a surrogate pair and the same astral key are one duplicate", () => {
+  const emoji = '{"\\ud83d\\ude00":1,"\u{1F600}":2}';
+  assert.throws(
+    () => parseStrictJson(emoji),
+    (err) => err instanceof StrictJsonError && err.code === "DUPLICATE_JSON_KEY",
+  );
+  assert.equal(pythonStrict(emoji).detail, "DUPLICATE_JSON_KEY");
   const astral = "\u{10000}";
   const escaped = "\\uD800\\uDC00";
   const text = `{"${escaped}":1,"${astral}":2}`;

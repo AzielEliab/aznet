@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { checkDrift, loadFiles } from "../drift-check.mjs";
 import { parseStrictJson } from "../lib/spine.mjs";
@@ -29,6 +29,25 @@ test("the pin reports gaps and does not remove features", () => {
   assert.equal(pins.features.some((row) => row.status === "native"), false);
   assert.equal(pins.repos.length, 4);
   for (const row of pins.repos) assert.match(row.sha, /^[0-9a-f]{40}$/);
+});
+
+test("bytecode next to the contract is not a pinned file", () => {
+  const dir = new URL("../__pycache__/", import.meta.url);
+  mkdirSync(dir, { recursive: true });
+  const pyc = new URL("strict_json.cpython-312.pyc", dir);
+  const loose = new URL("../note.pyc", import.meta.url);
+  writeFileSync(pyc, "cache");
+  writeFileSync(loose, "cache");
+  try {
+    const loaded = loadFiles();
+    const names = Object.keys(loaded);
+    assert.equal(names.some((name) => name.includes("__pycache__") || name.endsWith(".pyc")), false);
+    const report = checkDrift(pins, loaded);
+    assert.equal(report.missing.some((row) => String(row.id).includes("__pycache__") || String(row.id).endsWith(".pyc")), false);
+  } finally {
+    rmSync(pyc, { force: true });
+    rmSync(loose, { force: true });
+  }
 });
 
 test("a missing required marker is reported and the pin is left in place", () => {

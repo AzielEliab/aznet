@@ -320,8 +320,10 @@ export function frameHash(frame) {
   return sha256Hex(canonicalBytes(unsigned(frame)));
 }
 
-function refused(reason) {
-  return { ok: false, reason, decryption_complete: false };
+function refused(reason, code) {
+  const out = { ok: false, reason, decryption_complete: false };
+  if (code) out.code = code;
+  return out;
 }
 
 function hex64(value) {
@@ -363,6 +365,9 @@ function snapshotValue(value, depth) {
     return { ok: true, value };
   }
   if (typeof value !== "object") return { ok: false, reason: "frame json refused" };
+  if (value instanceof Number || value instanceof String || value instanceof Boolean) {
+    return { ok: false, reason: "frame json refused" };
+  }
   if (depth > 32) return { ok: false, reason: "frame json refused" };
   let symbols = [];
   let names = [];
@@ -449,7 +454,8 @@ export function acceptFrameBytes(chain, text, options = {}) {
   try {
     return acceptFrame(chain, parseFrame(text), options);
   } catch (err) {
-    return refused(strictReason(err));
+    const code = err instanceof StrictJsonError ? err.code : "FRAME_JSON_REFUSED";
+    return refused(strictReason(err), code);
   }
 }
 
@@ -642,8 +648,17 @@ const CAP7_DECOY = ["azbooth", "azflag", "azstandby"];
 const CAP7_ORDER = ["azgrid", "azbooth", "azcloak", "azvault", "azshift", "azflag", "azstandby"];
 const PUBLIC_GATEWAYS = ["azgrid", "azbooth"];
 
+function asArray(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return null;
+  }
+}
+
 function dataObject(value) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  const array = asArray(value);
+  if (array === null || value === null || typeof value !== "object" || array) {
     return { ok: false, reason: "unknown key" };
   }
   let symbols = [];
@@ -654,7 +669,7 @@ function dataObject(value) {
   } catch {
     return { ok: false, reason: "unknown key" };
   }
-  if (symbols.length > 0) return { ok: false, reason: "unknown key" };
+  if (symbols.some((sym) => sym !== Symbol.iterator)) return { ok: false, reason: "unknown key" };
   const data = Object.create(null);
   for (const key of names) {
     let desc;
@@ -673,7 +688,8 @@ function dataObject(value) {
 }
 
 function ownIndexValues(value, shapeReason) {
-  if (!Array.isArray(value)) return { ok: false, reason: shapeReason };
+  const array = asArray(value);
+  if (array !== true) return { ok: false, reason: shapeReason };
   const items = [];
   for (let i = 0; i < value.length; i += 1) {
     let desc;
@@ -701,6 +717,14 @@ function reservedLabels(value) {
 }
 
 export function checkCap7(table) {
+  try {
+    return checkCap7Inner(table);
+  } catch {
+    return refused("unknown key");
+  }
+}
+
+function checkCap7Inner(table) {
   const tableKeys = [
     "v", "author", "license", "cap7_is_icann", "public_icann", "public_egress",
     "count", "real_count", "decoy_count", "public_gateway_count", "routed",
@@ -736,6 +760,7 @@ export function checkCap7(table) {
     return refused("cap-7 count refused");
   }
   if (data.routed !== false) return refused("routed must be false");
+  if (rows.some((row) => typeof row.label !== "string")) return refused("label refused");
   const labels = rows.map((row) => row.label);
   if (labels.join(",") !== CAP7_ORDER.join(",")) return refused("cap-7 order refused");
   const real = rows.filter((row) => row.kind === "real").map((row) => row.label);
