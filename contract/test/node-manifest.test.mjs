@@ -34,6 +34,9 @@ test("relay opt-in and a different author are refused", () => {
   const author = structuredClone(manifest);
   author.author = "someone else";
   assert.equal(checkManifest(author).reason, "author refused");
+  const license = structuredClone(manifest);
+  license.license = "MIT";
+  assert.equal(checkManifest(license).reason, "license refused");
 });
 
 test("a bearer that is on is refused", () => {

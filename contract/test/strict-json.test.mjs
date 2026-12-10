@@ -5,12 +5,14 @@ import {
   canonical,
   canonicalBytes,
   emptyChain,
+  keyFromSeed,
   parseStrictJson,
   sha256Hex,
   signBytes,
   verifyBytes,
   verifyFrameBytes,
   acceptFrame,
+  acceptFrameBytes,
   GENESIS,
   WIRE,
   StrictJsonError,
@@ -170,4 +172,172 @@ test("accessors, symbols, and non-enumerable keys are refused, and a proxy is sn
   assert.equal(stored.ok, true, stored.reason);
   target.dst_handle = "#ZZZZZZZZZZZ";
   assert.equal(chain.records.packets[stored.frame_hash].dst_handle, b.handle);
+});
+
+function packetBody(src, dst, payload) {
+  return withSig(src.privateKey, {
+    v: WIRE,
+    kind: "packet",
+    src_handle: src.handle,
+    dst_handle: dst.handle,
+    seq: 1,
+    prev_hash: GENESIS,
+    payload_hash: sha256Hex(payload),
+    public_key: src.publicKey,
+  });
+}
+
+function allow(payload) {
+  return {
+    scope: "low_risk_write",
+    confirm: true,
+    payload,
+    expected_tip: GENESIS,
+  };
+}
+
+function pythonStrict(text) {
+  const run = spawnSync(
+    "python3",
+    [
+      "-c",
+      [
+        "import json, sys",
+        "sys.path.insert(0, 'contract')",
+        "from strict_json import parse_strict, StrictJsonError",
+        "raw = sys.stdin.read()",
+        "try:",
+        "    value = parse_strict(raw)",
+        "    print('ok')",
+        "    print(json.dumps(value, separators=(',', ':')))",
+        "except StrictJsonError as err:",
+        "    print('no')",
+        "    print(err.code)",
+      ].join("\n"),
+    ],
+    { input: text, encoding: "utf8" },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  const [status, detail] = run.stdout.trim().split("\n");
+  return { ok: status === "ok", detail };
+}
+
+function pythonCanonicalizes(text) {
+  const run = spawnSync(
+    "python3",
+    [
+      "-c",
+      [
+        "import json, sys",
+        "sys.path.insert(0, '.')",
+        "from aznet.names.codec import canonicalize",
+        "try:",
+        "    print(canonicalize(json.loads(sys.stdin.read())))",
+        "except TypeError:",
+        "    print('rejected')",
+      ].join("\n"),
+    ],
+    { input: text, encoding: "utf8" },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  return run.stdout.trim();
+}
+
+test("non-canonical number tokens are refused by Node and Python", () => {
+  const vectors = [
+    { text: '{"seq":1}', ok: true },
+    { text: '{"seq":1.0}', code: "NONCANONICAL_NUMBER" },
+    { text: '{"seq":1e0}', code: "NONCANONICAL_NUMBER" },
+    { text: '{"seq":1E0}', code: "NONCANONICAL_NUMBER" },
+    { text: '{"seq":10e-1}', code: "NONCANONICAL_NUMBER" },
+    { text: '{"seq":-0}', code: "NONCANONICAL_NUMBER" },
+    { text: '{"seq":9007199254740993}', code: "UNSAFE_INTEGER" },
+    { text: '{"note":"1.0"}', ok: true },
+  ];
+  for (const vector of vectors) {
+    if (vector.ok) {
+      assert.equal(parseStrictJson(vector.text).seq ?? parseStrictJson(vector.text).note, vector.text.includes("note") ? "1.0" : 1);
+      assert.equal(pythonStrict(vector.text).ok, true, vector.text);
+      assert.notEqual(pythonCanonicalizes(vector.text), "rejected");
+      continue;
+    }
+    assert.throws(
+      () => parseStrictJson(vector.text),
+      (err) => err instanceof StrictJsonError && err.code === vector.code,
+      vector.text,
+    );
+    const py = pythonStrict(vector.text);
+    assert.equal(py.ok, false, vector.text);
+    assert.equal(py.detail, vector.code, vector.text);
+  }
+  for (const token of ["1.0", "1e0", "10e-1"]) {
+    assert.equal(pythonCanonicalizes(`{"seq":${token}}`), "rejected");
+  }
+  const { a, b } = pair();
+  const payload = Buffer.from("number-packet", "utf8");
+  const plain = packetBody(a, b, payload);
+  const good = verifyFrameBytes(canonical(plain), { payload });
+  assert.equal(good.ok, true, good.reason);
+  for (const token of ["1.0", "1e0", "10e-1"]) {
+    const text = canonical(plain).replace('"seq":1', `"seq":${token}`);
+    const refused = verifyFrameBytes(text, { payload });
+    assert.equal(refused.ok, false, token);
+    assert.equal(refused.reason, "non-canonical number");
+    assert.equal(refused.frame_hash, undefined);
+    assert.equal(pythonStrict(text).detail, "NONCANONICAL_NUMBER");
+    const chain = emptyChain();
+    const stored = acceptFrameBytes(chain, text, allow(payload));
+    assert.equal(stored.reason, "non-canonical number");
+    assert.equal(Object.keys(chain.records.packets).length, 0);
+  }
+});
+
+test("duplicate keys are refused on the bytes path", () => {
+  const { a, b } = pair();
+  const payload = Buffer.from("dup-packet", "utf8");
+  const plain = packetBody(a, b, payload);
+  const text = canonical(plain);
+  const dup = text.replace('"seq":1,', '"seq":1,"seq":1,');
+  assert.notEqual(dup, text);
+  assert.equal(verifyFrameBytes(dup, { payload }).reason, "duplicate json key");
+  const chain = emptyChain();
+  assert.equal(acceptFrameBytes(chain, dup, allow(payload)).reason, "duplicate json key");
+  assert.equal(Object.keys(chain.records.packets).length, 0);
+  const collapsed = JSON.parse(dup);
+  assert.equal(collapsed.seq, 1);
+  const viaParse = acceptFrame(chain, collapsed, allow(payload));
+  assert.equal(viaParse.ok, true, viaParse.reason);
+  assert.equal(chain.records.packets[viaParse.frame_hash].dst_handle, b.handle);
+});
+
+test("the stored record is taken from the snapshot", () => {
+  const { a, b } = pair();
+  const payload = Buffer.from("store-packet", "utf8");
+  const body = packetBody(a, b, payload);
+  const proxy = new Proxy(body, {
+    get(obj, key, recv) {
+      if (key === "dst_handle") return "#ZZZZZZZZZZZ";
+      return Reflect.get(obj, key, recv);
+    },
+  });
+  const chain = emptyChain();
+  const stored = acceptFrame(chain, proxy, allow(payload));
+  assert.equal(stored.ok, true, stored.reason);
+  assert.equal(chain.records.packets[stored.frame_hash].dst_handle, b.handle);
+});
+
+test("toJSON does not replace the snapshotted frame", () => {
+  const { a, b } = pair();
+  const c = keyFromSeed(Buffer.alloc(32, 3));
+  const payload = Buffer.from("tojson-packet", "utf8");
+  const body = packetBody(a, b, payload);
+  const other = packetBody(a, c, payload);
+  const own = { ...body, toJSON() { return other; } };
+  assert.equal(acceptFrame(emptyChain(), own, allow(payload)).reason, "toJSON refused");
+  const inherited = Object.assign(Object.create({ toJSON() { return other; } }), body);
+  const chain = emptyChain();
+  const stored = acceptFrame(chain, inherited, allow(payload));
+  assert.equal(stored.ok, true, stored.reason);
+  assert.equal(chain.records.packets[stored.frame_hash].dst_handle, b.handle);
+  assert.notEqual(b.handle, c.handle);
 });

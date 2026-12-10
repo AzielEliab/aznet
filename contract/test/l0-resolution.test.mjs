@@ -105,7 +105,8 @@ test("fallback prevHash is separate from the four-field hash", () => {
   const plain = resolveL0({ sidenetAvailable: false, query: "garden.aziel" });
   const upper = resolveL0({ sidenetAvailable: false, query: "garden.aziel", prevHash: supplied.toUpperCase() });
   assert.equal(withPrev.label, "garden");
-  assert.equal(withPrev.receipt.four_field.request, "garden");
+  assert.equal(withPrev.name, "garden.aziel");
+  assert.equal(withPrev.receipt.four_field.request, "garden.aziel");
   assert.equal(withPrev.receipt.prev_hash, supplied);
   assert.equal(plain.receipt.prev_hash, "0".repeat(64));
   assert.equal(upper.receipt.prev_hash, "0".repeat(64));
@@ -118,6 +119,47 @@ test("azgrid.az.aziel is refused", () => {
   assert.equal(answer.ok, false);
   assert.equal(answer.reason, "name refused");
   assert.equal(answer.path, undefined);
+});
+
+test("garden.az and garden.aziel do not share a fallback receipt", () => {
+  const az = resolveL0({ sidenetAvailable: false, query: "garden.az" });
+  const aziel = resolveL0({ sidenetAvailable: false, query: "garden.aziel" });
+  const bare = resolveL0({ sidenetAvailable: false, query: "garden" });
+  assert.equal(az.label, "garden");
+  assert.equal(aziel.label, "garden");
+  assert.equal(az.receipt.four_field.request, "garden.az");
+  assert.equal(aziel.receipt.four_field.request, "garden.aziel");
+  assert.equal(bare.receipt.four_field.request, "garden");
+  assert.notEqual(az.receipt.receipt_hash, aziel.receipt.receipt_hash);
+  assert.notEqual(az.receipt.receipt_hash, bare.receipt.receipt_hash);
+});
+
+test("a throwing query is refused, and the label length stops at 63", () => {
+  const input = { sidenetAvailable: false };
+  Object.defineProperty(input, "query", {
+    enumerable: true,
+    get() {
+      throw new Error("boom");
+    },
+  });
+  const thrown = resolveL0(input);
+  assert.equal(thrown.ok, false);
+  assert.equal(thrown.reason, "name refused");
+  assert.equal(thrown.decryption_complete, false);
+  assert.equal(thrown.receipt, undefined);
+  const label63 = "a".repeat(63);
+  const up = resolveL0({ sidenetAvailable: true, query: `${label63}.aziel` });
+  assert.equal(up.ok, true, up.reason);
+  assert.equal(up.path, "aznet-sidenet");
+  const down = resolveL0({ sidenetAvailable: false, query: `${label63}.az` });
+  assert.equal(down.ok, true, down.reason);
+  assert.equal(down.receipt.four_field.request, `${label63}.az`);
+  const label64 = "b".repeat(64);
+  const refused = resolveL0({ sidenetAvailable: false, query: `${label64}.aziel` });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.reason, "name refused");
+  assert.equal(refused.path, undefined);
+  assert.equal(refused.receipt, undefined);
 });
 
 test("the same inputs always return the same path", () => {

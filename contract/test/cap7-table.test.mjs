@@ -58,6 +58,45 @@ test("counts, decoy mirrors, routed, and replaces_decoys are enforced", () => {
   const slots = structuredClone(table);
   slots.per_node_aziel_slots.replaces_decoys = true;
   assert.equal(checkCap7(slots).reason, "slots must not replace decoys");
+  const tableKey = structuredClone(table);
+  tableKey.surprise = true;
+  assert.equal(checkCap7(tableKey).reason, "unknown key");
+  const slotKey = structuredClone(table);
+  slotKey.per_node_aziel_slots.surprise = true;
+  assert.equal(checkCap7(slotKey).reason, "unknown key");
+});
+
+test("v, author, and license are checked", () => {
+  const version = structuredClone(table);
+  version.v = "OTHER";
+  assert.equal(checkCap7(version).reason, "unknown cap-7 table");
+  const author = structuredClone(table);
+  author.author = "someone else";
+  assert.equal(checkCap7(author).reason, "author refused");
+  const license = structuredClone(table);
+  license.license = "MIT";
+  assert.equal(checkCap7(license).reason, "license refused");
+});
+
+test("a null row, a non-array reserved list, and a label getter are refused", () => {
+  const missing = structuredClone(table);
+  missing.entries[0] = null;
+  assert.equal(checkCap7(missing).reason, "unknown key");
+  const text = structuredClone(table);
+  text.per_node_aziel_slots.reserved = "ae,corpus,godlock,hdj";
+  assert.equal(checkCap7(text).reason, "4 reserved slots");
+  const spoof = structuredClone(table);
+  spoof.per_node_aziel_slots.reserved = { join() { return "ae,corpus,godlock,hdj"; } };
+  assert.equal(checkCap7(spoof).reason, "4 reserved slots");
+  const getter = structuredClone(table);
+  Object.defineProperty(getter.entries[0], "label", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      return "azgrid";
+    },
+  });
+  assert.equal(checkCap7(getter).reason, "accessor refused");
 });
 
 test("a true resolves_to_hub is refused", () => {
