@@ -47,6 +47,14 @@ def test_workspace_calls_real_ops() -> None:
     assert "Garden Rolodex" in HOME or "Gold Pages" in HOME
 
 
+def test_worker_witness_does_not_claim_a_page_measurement() -> None:
+    assert "UI witness intact" not in HOME
+    assert "UI witness intact" not in RUNTIME
+    assert "Page bytes were not measured" in RUNTIME
+    assert "Page bytes were not measured" in HOME
+    assert 'product: "AZnet"' in RUNTIME
+
+
 def test_ui_witness_sections() -> None:
     for section in ("garden", "memorial", "stamps", "receipts", "pair", "unlock", "staticclock"):
         assert f'id="{section}"' in HOME

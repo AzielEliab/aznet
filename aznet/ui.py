@@ -10,7 +10,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
-from aznet.canon import HONEST, MARKER, VERSION, WITNESS_SECTIONS, witness_digest
+from aznet.canon import HONEST, MARKER, VERSION, WITNESS_SECTIONS
 from aznet.chain import Ledger, default_ledger_path
 from aznet.clock import advise
 from aznet.garden import garden_view
@@ -496,7 +496,7 @@ def render_page() -> str:
     return (
         PAGE.replace("__MARKER__", html.escape(MARKER))
         .replace("__HONEST__", html.escape(HONEST))
-        .replace("__WITNESS__", witness_digest())
+        .replace("__WITNESS__", expected_witness())
         .replace("__SECTIONS__", json.dumps(list(WITNESS_SECTIONS)))
         .replace("__STATUS__", html.escape(pair_words(pair, unlock)))
         .replace("__PEER__", html.escape(peer_line))
@@ -576,7 +576,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"action": "withdrawn", "receipt": rec.to_dict(), "ledger": ledger.as_rows()})
                 return
             if path == "/local/witness":
-                rec = ledger.witness(body.get("witness_hash") or expected_witness())
+                presented = body.get("witness_hash")
+                rec = ledger.witness(presented if isinstance(presented, str) else "")
                 self._json({"action": "witness", "receipt": rec.to_dict(), "ledger": ledger.as_rows()})
                 return
             self._json({"error": "not found"}, 404)
