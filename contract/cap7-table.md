@@ -3,7 +3,7 @@
 **Author:** Aziel Eliab
 **License:** Apache-2.0
 
-Exactly 7 names. Exactly 4 real: `azgrid`, `azcloak`, `azvault`, `azshift`. Exactly 3 decoy: `azbooth`, `azflag`, `azstandby`. `cap7_is_icann` is false. `public_icann` is false. `public_egress` is false.
+Exactly 7 names. Exactly 4 real: `azgrid`, `azcloak`, `azvault`, `azshift`. Exactly 3 decoy: `azbooth`, `azflag`, `azstandby`. `v` is `AZN-CAP7-TABLE-1.0`. `author` is Aziel Eliab. `license` is Apache-2.0. `cap7_is_icann` is false. `public_icann` is false. `public_egress` is false. Unknown keys are refused at the table, at a row, and at the slot object. A null row, a non-array `reserved` list, a getter on a row label, and a getter on an entries index are refused.
 
 Exactly 2 public gateways: `azgrid` and `azbooth`. The other 5 need an AZnet pairing token and the azbrowser flag. That split is MirageGrid `docs/AZNET-CAP7-PAIR.md` at `ee6a2b790ef6734cedaacf06538839f2c7bbedfa`.
 

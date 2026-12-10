@@ -9,6 +9,8 @@ This contract pins one wire: `AZN-SPINE-FRAME-1.0`. It is a cleartext hash-linke
 
 Canonical bytes are UTF-8 JSON of the object without `sig`. Keys are sorted. Separators are a comma and a colon. No extra whitespace. That is the same rule as `qnm.fedmesh.wire.canonical` (`qnm/fedmesh/wire.py` lines 118–121 at `73c442fec0b106008f905777e62b9d7c8df6ec6a`) and `aznet.names.codec.canonicalize`.
 
+Frame numbers are canonical integers. `parseStrictJson` and `contract/strict_json.py` refuse a number token that contains `.`, `e`, or `E`, and they refuse an integer whose token is not the canonical digit form. `1.0`, `1e0`, and `10e-1` are not `1`. They do not verify, and they do not share the frame hash of `seq` 1. `aznet.names.codec.canonicalize` refuses the float `json.loads` would build from those tokens. A surrogate-pair escape and the same character are one key in both parsers, so `{"\ud83d\ude00":1,"😀":2}` is a duplicate key.
+
 `sig` is Ed25519 over those bytes, unpadded base64url, and is not inside the hash. The next `prev_hash` is SHA-256 of those same bytes.
 
 Packet field order inside the pinned bytes:
@@ -46,7 +48,9 @@ An ack vector is in [plane-p-ack.vector.json](plane-p-ack.vector.json). `packet_
 
 ## What this checker does not do
 
-The handle is 55 bits of SHA-256. Matching the handle to the public key is not an extra ack authority. The ack check is the destination handle and the packet source. This code does not add a 55-bit authority proof. Frames enter through `parseFrame` and `verifyFrameBytes`, which use the strict JSON parser, then a JSON snapshot. Accessors, symbol keys, and non-enumerable keys are refused. The checker verifies and stores that snapshot.
+The handle is 55 bits of SHA-256. Matching the handle to the public key is not an extra ack authority. The ack check is the destination handle and the packet source. This code does not add a 55-bit authority proof. Bytes enter through `parseFrame`, `verifyFrameBytes`, and `acceptFrameBytes`. Those use the strict JSON parser, then a snapshot that walks own data properties at every depth. The snapshot does not call `toJSON` and does not unwrap a boxed number. An own `toJSON` at any depth is refused, including `seq` set to an object whose `toJSON` returns `1`. `new Number(1)` is refused. Accessors, symbol keys, and non-enumerable keys are refused. The checker verifies that snapshot and `acceptFrame` stores fields from that snapshot. On a parse refusal, `acceptFrameBytes` sets `code` to the strict parser code: `DUPLICATE_JSON_KEY`, `UNSAFE_INTEGER`, `NONCANONICAL_NUMBER`, `MALFORMED_JSON`, or `JSON_DEPTH`. The reason for the first three is `duplicate json key`, `unsafe integer`, or `non-canonical number`. The reason for the other codes is `frame json refused`.
+
+`JSON.parse` followed by `acceptFrame` loses duplicate detection. `JSON.parse` keeps the last duplicate key, so the object no longer has a duplicate, and `acceptFrame` cannot see it. The same collapse turns `1.0` into `1` before `acceptFrame`. Duplicate keys and non-canonical number tokens are refused on the bytes path.
 
 ## Compatibility
 

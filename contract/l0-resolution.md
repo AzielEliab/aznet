@@ -9,7 +9,7 @@ Cap-7 names do not use that fallback. On a Cap-7 answer the field is `cap7_resol
 
 A Cap-7 decoy (`azbooth`, `azflag`, `azstandby`) is marked `decoy: true`. `azflag`, `azstandby`, `azcloak`, `azvault`, and `azshift` also set `pairing_required` and refuse until `paired` is true. `azgrid.az.aziel` is refused. A query is one label, `label.az`, or `label.aziel`. After validation the label contains only `[a-z0-9-]`. The dots are separators, not part of the label. BOM, NBSP, tab, newline, and other space are refused, not trimmed. Non-ASCII is refused, including a Kelvin sign that would otherwise alias `azcloak`. `xn--` labels are refused. Arrays and other non-strings are refused. They do not fall back to the hub and they do not get a receipt.
 
-The fallback receipt records that validated label, not the raw query. The receipt is a hash of that decision. It has no Ed25519 signature. `prev_hash` on it is the caller-supplied `prevHash` when that value is 64 lowercase hex, otherwise 64 zero hex. `receipt_hash` is a separate four-field hash.
+The fallback receipt records the validated name, not the raw query. A suffix that was present stays in that name, so `garden.az` and `garden.aziel` do not share a `receipt_hash`. A bare label stays the label. The `label` field on the answer is only the left-hand label. The receipt is a hash of that decision. It has no Ed25519 signature. `prev_hash` on it is the caller-supplied `prevHash` when that value is 64 lowercase hex, otherwise 64 zero hex. `receipt_hash` is a separate four-field hash. A label is at most 63 characters. 64 is refused.
 
 | Order | Path | When |
 | --- | --- | --- |
