@@ -68,3 +68,20 @@ test("a handle that does not match the key is refused", () => {
   broken.handle = "#D8W07NFGB68";
   assert.equal(checkManifest(broken).reason, "handle does not match the public key");
 });
+
+test("the earlier 9-bearer manifest still checks and any other set is refused", () => {
+  const current = checkManifest(manifest);
+  assert.equal(current.ok, true, current.reason);
+  assert.equal(current.legacy_bearers, false);
+  const legacy = structuredClone(manifest);
+  for (const name of ["nfc", "serial", "usb", "sd", "sat_rx"]) delete legacy.bearers[name];
+  const old = checkManifest(legacy);
+  assert.equal(old.ok, true, old.reason);
+  assert.equal(old.legacy_bearers, true);
+  assert.deepEqual(Object.keys(legacy.bearers).sort(), ["am", "bluetooth", "fm", "lan", "photon", "rf", "satellite", "wifi", "xm"]);
+  legacy.bearers.lan = true;
+  assert.equal(checkManifest(legacy).reason, "bearers default off");
+  const partial = structuredClone(manifest);
+  delete partial.bearers.nfc;
+  assert.equal(checkManifest(partial).reason, "bearer list refused");
+});

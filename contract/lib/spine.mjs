@@ -571,7 +571,12 @@ function snapshot(chain) {
 export function acceptFrame(chain, frame, options = {}) {
   const snap = snapshotFrame(frame);
   if (!snap.ok) return refused(snap.reason);
-  const before = snapshot(chain);
+  let before;
+  try {
+    before = snapshot(chain);
+  } catch {
+    return refused("chain refused", "CHAIN-REFUSED");
+  }
   const gate = gateMutation(options);
   if (!gate.ok) return gate;
   const checked = verifySnapshot(snap.frame, options);
@@ -607,27 +612,31 @@ export function acceptFrame(chain, frame, options = {}) {
     };
     chain.tips.receipts[handle] = { seq: frame.seq, hash: checked.frame_hash };
   } else {
-    const packet = chain.records.packets[frame.packet_id];
-    if (!packet || packet.frame_hash !== frame.packet_id) return refused("packet is not in the chain");
-    if (handle !== packet.dst_handle) return refused("ack signer is not the destination");
-    if (frame.dst_handle !== packet.src_handle) return refused("ack destination is not the packet source");
-    if (frame.payload_hash !== packet.payload_hash) return refused("payload does not match payload_hash");
-    const key = ackKey(frame.packet_id, handle);
-    const tip = chain.tips.acks[key];
-    const record = chain.records.acks[key];
-    const seen = record ? record.levels : [];
-    const expected = requireExpected(options, tipOf(tip));
-    if (expected) return expected;
-    if (tip && frame.seq === tip.seq) return refused("sequence replay");
-    if (seen.length >= ACK_LEVELS.length || ACK_LEVELS[seen.length] !== frame.ack_level) {
-      return refused("ack level out of order");
+    try {
+      const packet = chain.records.packets[frame.packet_id];
+      if (!packet || packet.frame_hash !== frame.packet_id) return refused("packet is not in the chain");
+      if (handle !== packet.dst_handle) return refused("ack signer is not the destination");
+      if (frame.dst_handle !== packet.src_handle) return refused("ack destination is not the packet source");
+      if (frame.payload_hash !== packet.payload_hash) return refused("payload does not match payload_hash");
+      const key = ackKey(frame.packet_id, handle);
+      const tip = chain.tips.acks[key];
+      const record = chain.records.acks[key];
+      const seen = record ? record.levels : [];
+      const expected = requireExpected(options, tipOf(tip));
+      if (expected) return expected;
+      if (tip && frame.seq === tip.seq) return refused("sequence replay");
+      if (seen.length >= ACK_LEVELS.length || ACK_LEVELS[seen.length] !== frame.ack_level) {
+        return refused("ack level out of order");
+      }
+      const prev = seen.length === 0 ? GENESIS : tip.hash;
+      if (frame.seq !== seen.length + 1 || frame.prev_hash !== prev) {
+        return refused("prev_hash does not match the previous frame");
+      }
+      chain.records.acks[key] = { levels: [...seen, frame.ack_level] };
+      chain.tips.acks[key] = { seq: frame.seq, hash: checked.frame_hash };
+    } catch {
+      return refused("chain refused", "CHAIN-REFUSED");
     }
-    const prev = seen.length === 0 ? GENESIS : tip.hash;
-    if (frame.seq !== seen.length + 1 || frame.prev_hash !== prev) {
-      return refused("prev_hash does not match the previous frame");
-    }
-    chain.records.acks[key] = { levels: [...seen, frame.ack_level] };
-    chain.tips.acks[key] = { seq: frame.seq, hash: checked.frame_hash };
   }
   if (snapshot(chain) === before) return refused("sequence replay");
   return { ok: true, reason: "", frame_hash: checked.frame_hash, decryption_complete: false };
@@ -641,6 +650,144 @@ function linkRefusal(tip, seq, prev) {
   if (seq === tip.seq) return refused("sequence replay");
   if (seq !== tip.seq + 1 || prev !== tip.hash) return refused("prev_hash does not match the previous frame");
   return null;
+}
+
+const SEEN_BOUND = 4096;
+const SEEN_TTL = 86400;
+export const BLE_DEFAULT_PAYLOAD = 20;
+export const CHUNK_HEADER_BYTES = 74;
+
+function frameText(text) {
+  if (typeof text === "string") return text;
+  if (Buffer.isBuffer(text)) return text.toString("utf8");
+  return null;
+}
+
+function chainTip(chain, frame) {
+  const tips = chain && chain.tips && chain.tips.packets;
+  if (!tips) return null;
+  return tips[signerHandle(frame)] || null;
+}
+
+function heldRecord(chain, frame) {
+  const records = chain && chain.records && chain.records.packets;
+  if (!records) return null;
+  const record = records[frame.prev_hash];
+  if (!record || record.frame_hash !== frame.prev_hash) return null;
+  return record;
+}
+
+function seenNow(options) {
+  if (options && Number.isFinite(options.now)) return options.now;
+  return Math.floor(Date.now() / 1000);
+}
+
+function rememberSeen(chain, hash, now) {
+  if (!chain.seen || typeof chain.seen !== "object" || Array.isArray(chain.seen)) {
+    chain.seen = Object.create(null);
+  }
+  const seen = chain.seen;
+  const at = seen[hash];
+  if (typeof at === "number" && now - at < SEEN_TTL) return false;
+  const keys = Object.keys(seen);
+  if (!Object.hasOwn(seen, hash) && keys.length >= SEEN_BOUND) {
+    let oldest = keys[0];
+    for (const key of keys) if (seen[key] < seen[oldest]) oldest = key;
+    delete seen[oldest];
+  }
+  seen[hash] = now;
+  return true;
+}
+
+/**
+ * Forward unchanged packet bytes only when this hop holds the previous packet,
+ * or the empty-chain tip for a genesis prev_hash.
+ * Acks and receipts are not forwarded. Does not accept the packet and does not rewrite bytes.
+ */
+export function forwardFrame(chain, text, options = {}) {
+  const original = frameText(text);
+  if (original === null) return { ...refused("frame json refused", "MALFORMED_JSON"), forwarded: false };
+  let frame;
+  try {
+    frame = parseFrame(original);
+  } catch (err) {
+    return { ...refused(strictReason(err), err instanceof StrictJsonError ? err.code : "MALFORMED_JSON"), forwarded: false };
+  }
+  if (frame.kind !== "packet") {
+    return { ...refused("bridge forwards packets", "BRIDGE-PACKET-ONLY"), forwarded: false };
+  }
+  const checked = verifyFrameBytes(original);
+  if (!checked.ok) return { ...checked, forwarded: false };
+  try {
+    const tip = chainTip(chain, frame);
+    const tipHash = tip ? tip.hash : GENESIS;
+    const record = heldRecord(chain, frame);
+    if (frame.prev_hash === GENESIS) {
+      if (tip) return { ...refused("prev_hash does not match the previous frame", "BRIDGE-PREV-MISMATCH"), forwarded: false };
+    } else if (!record) {
+      return { ...refused("bridge does not hold the previous frame", "BRIDGE-PREV-UNHELD"), forwarded: false };
+    } else if (frame.prev_hash !== tipHash) {
+      return { ...refused("prev_hash does not match the previous frame", "BRIDGE-PREV-MISMATCH"), forwarded: false };
+    }
+    if (!rememberSeen(chain, checked.frame_hash, seenNow(options))) {
+      return { ...refused("frame already forwarded", "BRIDGE-SEEN"), forwarded: false };
+    }
+  } catch {
+    return { ...refused("bridge chain refused", "BRIDGE-CHAIN-REFUSED"), forwarded: false };
+  }
+  return {
+    ok: true,
+    reason: "",
+    bytes: original,
+    frame_hash: checked.frame_hash,
+    forwarded: true,
+    decryption_complete: false,
+  };
+}
+
+export function readFileDrop(bytes) {
+  const raw = Buffer.isBuffer(bytes) ? bytes : frameText(bytes) === null ? null : Buffer.from(bytes, "utf8");
+  if (!raw) return { ...refused("frame json refused", "MALFORMED_JSON"), decryption_complete: false };
+  const nl = raw.indexOf(0x0a);
+  if (nl < 0) return { ...refused("file drop header refused", "FILE-DROP-HEADER"), decryption_complete: false };
+  const headerLine = raw.subarray(0, nl).toString("utf8");
+  let header;
+  try {
+    header = parseStrictJson(headerLine);
+  } catch (err) {
+    return { ...refused(strictReason(err), err instanceof StrictJsonError ? err.code : "MALFORMED_JSON"), decryption_complete: false };
+  }
+  if (!header || header.v !== "AZN-FILE-DROP-1.0" || headerLine !== canonical(header)) {
+    return { ...refused("file drop header refused", "FILE-DROP-HEADER"), decryption_complete: false };
+  }
+  if (!Number.isSafeInteger(header.count) || header.count < 0 || header.count > 64) {
+    return { ...refused("file drop count refused", "FILE-DROP-COUNT"), decryption_complete: false };
+  }
+  if (typeof header.file_hash !== "string" || !/^[0-9a-f]{64}$/.test(header.file_hash)) {
+    return { ...refused("file drop hash refused", "FILE-DROP-HASH"), decryption_complete: false };
+  }
+  const frames = [];
+  let offset = nl + 1;
+  for (let i = 0; i < header.count; i += 1) {
+    if (offset + 4 > raw.length) return { ...refused("file drop truncated", "FILE-DROP-TRUNCATED"), decryption_complete: false };
+    const size = raw.readUInt32BE(offset);
+    offset += 4;
+    if (size > 65536) return { ...refused("file drop oversize", "FILE-DROP-OVERSIZE"), decryption_complete: false };
+    if (offset + size + 32 > raw.length) {
+      return { ...refused("file drop truncated", "FILE-DROP-TRUNCATED"), decryption_complete: false };
+    }
+    const frame = raw.subarray(offset, offset + size);
+    offset += size;
+    const hash = raw.subarray(offset, offset + 32);
+    offset += 32;
+    const digest = crypto.createHash("sha256").update(frame).digest();
+    if (!digest.equals(hash)) return { ...refused("file drop hash refused", "FILE-DROP-HASH"), decryption_complete: false };
+    frames.push(frame);
+  }
+  if (offset !== raw.length) return { ...refused("file drop trailing bytes", "FILE-DROP-TRAILING"), decryption_complete: false };
+  const fileHash = crypto.createHash("sha256").update(Buffer.concat(frames)).digest("hex");
+  if (fileHash !== header.file_hash) return { ...refused("file drop hash refused", "FILE-DROP-HASH"), decryption_complete: false };
+  return { ok: true, reason: "", frames, decryption_complete: false };
 }
 
 const CAP7_REAL = ["azgrid", "azcloak", "azvault", "azshift"];
@@ -904,7 +1051,67 @@ function resolveL0Inner(input) {
   };
 }
 
-const BEARERS = ["lan", "wifi", "bluetooth", "rf", "photon", "am", "fm", "xm", "satellite"];
+export const CARRIERS = Object.freeze([
+  { id: "d2d_lan", bearer: "lan", readiness: "lands-first", transmit: true, ingress_only: false, held: false },
+  { id: "d2d_wifi", bearer: "wifi", readiness: "NOT-READY", transmit: true, ingress_only: false, held: false },
+  { id: "d2d_bluetooth", bearer: "bluetooth", readiness: "NOT-READY", transmit: true, ingress_only: false, held: false },
+  { id: "d2d_rf", bearer: "rf", readiness: "NOT-READY", transmit: true, ingress_only: false, held: false },
+  { id: "d2d_photon", bearer: "photon", readiness: "NOT-READY", transmit: true, ingress_only: false, held: false },
+  { id: "d2d_nfc", bearer: "nfc", readiness: "NOT-READY", transmit: true, ingress_only: false, held: false },
+  { id: "d2d_serial", bearer: "serial", readiness: "NOT-READY", transmit: true, ingress_only: false, held: false },
+  { id: "usb_drop", bearer: "usb", readiness: "NOT-READY", transmit: true, ingress_only: false, held: false },
+  { id: "sd_card", bearer: "sd", readiness: "NOT-READY", transmit: true, ingress_only: false, held: false },
+  { id: "am", bearer: "am", readiness: "NOT-READY", transmit: false, ingress_only: true, held: false },
+  { id: "fm", bearer: "fm", readiness: "NOT-READY", transmit: false, ingress_only: true, held: false },
+  { id: "sat_rx", bearer: "sat_rx", readiness: "NOT-READY", transmit: false, ingress_only: true, held: false },
+  {
+    id: "xm_sdars",
+    bearer: "xm",
+    readiness: "NOT-READY",
+    transmit: false,
+    ingress_only: true,
+    held: true,
+    armed: false,
+    enabled: false,
+    radio_presence: false,
+    spend: false,
+    sku: false,
+    paid_ok: false,
+    purchased: false,
+    plan: false,
+    checkout: false,
+  },
+  {
+    id: "satellite_relay",
+    bearer: "satellite",
+    readiness: "NOT-READY",
+    transmit: false,
+    ingress_only: false,
+    held: true,
+    armed: false,
+    enabled: false,
+    radio_presence: false,
+    spend: false,
+    sku: false,
+    paid_ok: false,
+    purchased: false,
+    plan: false,
+    checkout: false,
+  },
+]);
+
+function deepFreeze(value) {
+  if (!value || typeof value !== "object") return value;
+  if (!Object.isFrozen(value)) Object.freeze(value);
+  for (const key of Object.keys(value)) deepFreeze(value[key]);
+  return value;
+}
+
+deepFreeze(CARRIERS);
+
+const BEARERS = CARRIERS.map((row) => row.bearer);
+const LEGACY_BEARERS = ["lan", "wifi", "bluetooth", "rf", "photon", "am", "fm", "xm", "satellite"];
+export { BEARERS, LEGACY_BEARERS };
 
 export function checkManifest(manifest) {
   if (!manifest || manifest.v !== "AZN-NODE-MANIFEST-1.0") return refused("unknown manifest");
@@ -927,11 +1134,21 @@ export function checkManifest(manifest) {
     return refused("nat peers fall back to relays");
   }
   const bearers = manifest.bearers || {};
-  if (Object.keys(bearers).sort().join(",") !== [...BEARERS].sort().join(",")) {
+  const got = Object.keys(bearers).sort().join(",");
+  const current = [...BEARERS].sort().join(",");
+  const legacy = [...LEGACY_BEARERS].sort().join(",");
+  let legacyBearers = false;
+  if (got === current) {
+    for (const name of BEARERS) {
+      if (bearers[name] !== false) return refused("bearers default off");
+    }
+  } else if (got === legacy) {
+    for (const name of LEGACY_BEARERS) {
+      if (bearers[name] !== false) return refused("bearers default off");
+    }
+    legacyBearers = true;
+  } else {
     return refused("bearer list refused");
-  }
-  for (const name of BEARERS) {
-    if (bearers[name] !== false) return refused("bearers default off");
   }
   const raw = b64urlDecode(manifest.public_key);
   if (!raw) return refused("public key must be 32 bytes");
@@ -939,5 +1156,5 @@ export function checkManifest(manifest) {
   if (!derived.ok || derived.handle !== manifest.handle) {
     return refused("handle does not match the public key");
   }
-  return { ok: true, reason: "", handle: derived.handle, decryption_complete: false };
+  return { ok: true, reason: "", handle: derived.handle, legacy_bearers: legacyBearers, decryption_complete: false };
 }
