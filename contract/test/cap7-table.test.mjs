@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { checkCap7, parseStrictJson } from "../lib/spine.mjs";
+
+const table = parseStrictJson(readFileSync(new URL("../cap7-table.json", import.meta.url), "utf8"));
+
+test("cap7 table pins seven names, two gateways, and resolves_to_hub false", () => {
+  const result = checkCap7(table);
+  assert.equal(result.ok, true, result.reason);
+  assert.equal(table.cap7_is_icann, false);
+  assert.equal(table.public_icann, false);
+  assert.equal(table.public_egress, false);
+  assert.equal(table.entries.length, 7);
+  const real = table.entries.filter((row) => row.kind === "real").map((row) => row.label);
+  const decoy = table.entries.filter((row) => row.kind === "decoy").map((row) => row.label);
+  assert.deepEqual(real, ["azgrid", "azcloak", "azvault", "azshift"]);
+  assert.deepEqual(decoy, ["azbooth", "azflag", "azstandby"]);
+  const gateways = table.entries.filter((row) => row.access === "public_gateway").map((row) => row.label);
+  assert.deepEqual(gateways, ["azgrid", "azbooth"]);
+  for (const row of table.entries) {
+    assert.equal(row.resolves_to_hub, false);
+    assert.equal(row.public_icann, false);
+    assert.equal(row.public_egress, false);
+  }
+  const paired = table.entries.filter((row) => row.access === "pairing_and_azbrowser_flag");
+  assert.equal(paired.length, 5);
+});
+
+test("per-node slots do not replace the decoys", () => {
+  assert.deepEqual(table.per_node_aziel_slots.reserved, ["ae", "corpus", "godlock", "hdj"]);
+  assert.equal(table.per_node_aziel_slots.user_claimable, 3);
+  assert.equal(table.per_node_aziel_slots.replaces_decoys, false);
+});
+
+test("counts, decoy mirrors, routed, and replaces_decoys are enforced", () => {
+  assert.equal(table.routed, false);
+  assert.equal(table.count, 7);
+  for (const row of table.entries) {
+    assert.equal(row.routed, false);
+    if (row.kind === "decoy") assert.equal(row.mirrors, null);
+  }
+  const mirror = structuredClone(table);
+  mirror.entries.find((row) => row.kind === "decoy").mirrors = "example.invalid";
+  assert.equal(checkCap7(mirror).reason, "decoy mirror must be null");
+  const counted = structuredClone(table);
+  counted.count = 8;
+  assert.equal(checkCap7(counted).reason, "cap-7 count refused");
+  const routed = structuredClone(table);
+  routed.routed = true;
+  assert.equal(checkCap7(routed).reason, "routed must be false");
+  const rowRouted = structuredClone(table);
+  rowRouted.entries[1].routed = true;
+  assert.equal(checkCap7(rowRouted).reason, "routed must be false");
+  const extra = structuredClone(table);
+  extra.entries[0].surprise = true;
+  assert.equal(checkCap7(extra).reason, "unknown key");
+  const slots = structuredClone(table);
+  slots.per_node_aziel_slots.replaces_decoys = true;
+  assert.equal(checkCap7(slots).reason, "slots must not replace decoys");
+});
+
+test("a true resolves_to_hub is refused", () => {
+  const broken = structuredClone(table);
+  broken.entries[0].resolves_to_hub = true;
+  assert.equal(checkCap7(broken).reason, "resolves_to_hub must be false");
+});
