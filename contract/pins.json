@@ -151,6 +151,66 @@
       "repo": "AzielEliab/aznet"
     },
     {
+      "id": "vault-layer",
+      "status": "required",
+      "marker": "AZN-VAULT-LAYER-1.0",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "vault-tier-timing-unset",
+      "status": "required",
+      "marker": "AZN-VAULT-TIER-TIMING-UNSET",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "vault-ark-mesh",
+      "status": "required",
+      "marker": "AZN-VAULT-ARK-MESH",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "lattice-double",
+      "status": "required",
+      "marker": "LATTICE-DOUBLE",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "lattice-sync-no-offline",
+      "status": "required",
+      "marker": "LATTICE-SYNC-NO-OFFLINE",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "cold-multi-shelf",
+      "status": "required",
+      "marker": "COLD-MULTI-SHELF",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "hash-aznet-rule",
+      "status": "required",
+      "marker": "sha256-sorted-canonical",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "hash-lumen-rule",
+      "status": "required",
+      "marker": "sha512-insertion-order",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "vault-delete-before-receipt",
+      "status": "required",
+      "marker": "AZN-VAULT-DELETE-BEFORE-RECEIPT",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "hash-linked-unsigned",
+      "status": "required",
+      "marker": "hash-linked, unsigned",
+      "repo": "AzielEliab/aznet"
+    },
+    {
       "id": "qnm-spine-send",
       "status": "gap",
       "repo": "AzielEliab/qnm-node",
@@ -173,22 +233,29 @@
       "status": "gap",
       "repo": "AzielEliab/miragegrid",
       "note": "docs/CAP7-SHUFFLE-1.0.md and miragegrid/cap7_shuffle.py site_record line 431 still set resolves_to_hub from real. This contract pins false and does not edit those files."
+    },
+    {
+      "id": "vault-layer-not-imported",
+      "status": "gap",
+      "repo": "AzielEliab/aznet",
+      "note": "AZN-VAULT-LAYER-1.0 is an interface in this repo. Lumen custodial code is not imported. Status is NOT-READY. The gap is reported and is not deleted."
     }
   ],
   "files": {
     ".github/workflows/contract.yml": "478c7435a72632bd624a28717dfd94a34a3e02b3e3268ced4702fe958f4614bf",
-    "README.md": "9d6240a3c1e8f660d368ec9faebb5aebe70067b3d27b4a7e6bb48dbbc0ccf680",
+    "README.md": "8f9c195a2d1fac02bcc466a01bdd38a84917a0260952d7098655b8f559dafc41",
     "bridge-forward.vector.json": "b34c2f1926717c4b0029f63c545767dee947cb928f5f1414bbe063458ba2598b",
     "cap7-table.json": "ce4c868f637d173f7a27fc37cb9aea08e2afb64204ba60b76d475ef08185c262",
     "cap7-table.md": "ee08929477d2b48d9b1aa195a3392ec4b4c358d48fe969572d0d9f737c930282",
     "cap7-table.schema.json": "1baf03c6ca59076d123d716c1356d55d0ebac5ed9fbbfa8bbcd72531024c9379",
     "carriers.md": "adbfc947095af6e3319afa338ca61fa9c26d0bac89d8ff502f6348e41949e956",
-    "drift-check.md": "35573b6113c6f76b02e0da5fd29efbe880b8ce47320c0613b5fa0f7c285bab8c",
+    "drift-check.md": "13fff78c21f70f5ee3338baecf03879fc0e351282d8b1c208aecd04d1113182a",
     "drift-check.mjs": "2056cb4d30ddb3c9a4092d1e97f405a94abe33edd8fcaa7447b0551bae3b9c93",
     "l0-resolution.json": "3125e21423dea9eb0eae090eef7b4e0cf0b4200e190eed636d2fd7989e1c88fd",
     "l0-resolution.md": "77544b02ee9a404462aeaf8f160a03f891c8b52733f4add8769dd55a4798a31a",
     "l0-resolution.schema.json": "b035f30ef1b8f8a77ba257f2f04b7c92610e1b9b388261e275e8422ef7a04cce",
     "lib/spine.mjs": "8db3e41c3091e753fb011b3005ae2a95944011fe6b56aa65614ffdfcc37cd2c4",
+    "lib/vault.mjs": "c843506db3654fad1b2eaf7bf26a8d68ba45a2a4de5b11f00292923ed8a524ce",
     "node-manifest.example.json": "9d9ff49652ba98d06582e49a98021fa15a949c0be112e040c7ad3cd7d704d3e0",
     "node-manifest.md": "8aca9d862a9066cf4681260a16679ba540156834397a120d8852c4498894c156",
     "node-manifest.schema.json": "433b0e4cc34de0dd038186c772385c99b4e602d88fefc2255363d25e9c6a7010",
@@ -198,7 +265,7 @@
     "plane-p-frame.md": "e9535d9444b30292e4ffdf871a5dbac11346dd9d48a606bb3a703d29fbdc88b8",
     "plane-p-frame.schema.json": "09d7482b7ae24392275a911ad597d179a88fa351ad649e1dedf99adb6999f1cc",
     "plane-p-frame.vector.json": "82172a907de44ca2aff4c3cfe25f6f6497fef6a87751af536f957e66917a2dc1",
-    "receipt-envelope.md": "9af9fb88cb08ded1f7f19696cfb3bda1503fa2dfb1c69f145ee77593c85ea3ed",
+    "receipt-envelope.md": "18830185c72368e41a96ea53e4c0bd5c616e3f4b390a1796505b498ff7c22a2b",
     "receipt-envelope.schema.json": "7e23e83d92a5887cd1cc0ee816de52fbd6a043d630f297ac4267c2b91dd4309d",
     "scope-confirm.json": "bd462a80af9c1fcca716699ab6e7dfafedbfa487c9263931b01ad8207f7475dc",
     "scope-confirm.md": "3cdfac1ae2fd72334618e997ee2b89e0060744c8f035d24d0789cb1d228a82f3",
@@ -206,7 +273,7 @@
     "strict_json.py": "2504e2ced704e203745d62c74859d39e4027efa807e3460ff8369431e3d13eb1",
     "test/cap7-table.test.mjs": "1ac50949920145a08da62a230f7b7ecdb484e2ae34d7594a822646f616b42935",
     "test/carriers.test.mjs": "a451e18a426bad3cefccb025a0fbfb9d6a9688fd7fc329331efdc76fab4a59d9",
-    "test/drift-check.test.mjs": "f0312d47e502714ba71596a51658c868ad6d28135105e439f0ba5fc8c826ac79",
+    "test/drift-check.test.mjs": "30bce26fd54caaf14fc9788ab1e7e828286a6b156fb70cb330b86f84723d6cbc",
     "test/helpers.mjs": "35722d4698a8f31ca12fced98f3956342a3e16fee695ccaf587cd5e23a007bb1",
     "test/honesty.test.mjs": "7e8ab47e3b21bd0adea63e25b7d1805b95d5c5f20c2c7905b239a4fb3fea8ed6",
     "test/l0-resolution.test.mjs": "c39f9e4a9961b38d63f44c967d4860fc4481a66ec52175af92b2e89989f2d5ca",
@@ -214,6 +281,12 @@
     "test/plane-p-frame.test.mjs": "5d00ef996b3043aac444fe639898bab9c58fd2b41e7f8201559290bf1ba39ee1",
     "test/receipt-envelope.test.mjs": "ec98d04f084499a00ee98f609049d8dfdfa69bca1b2b1bc6133fc798b6996a39",
     "test/scope-confirm.test.mjs": "71d2507a3e13f1188da9e8166ee8cc46ee1d30007fec05246b0b3e7931140cee",
-    "test/strict-json.test.mjs": "9af9ddd830c3b0562e7e9e46efb75259fe0e903fdb79580e9a6c5c5e066db7a5"
+    "test/strict-json.test.mjs": "9af9ddd830c3b0562e7e9e46efb75259fe0e903fdb79580e9a6c5c5e066db7a5",
+    "test/vault-layer.test.mjs": "b8b8824583c40594372336a580261c5c4d036171726d07fdad670371044a9e26",
+    "vault-handoff.schema.json": "aa9d54448f76a9c698ae2babee1da207a2571df903ab5cd23ffa21431bb82a0f",
+    "vault-layer.md": "aa062866fccd8d789dab011b8b128b39e6c037f1ab5e252fe104e0f951df3ecc",
+    "vault-layer.vector.json": "17b4d3450effd2a1d769e5fcd3c5426c093f9c7b60e4920c74959dcaa6c6dae4",
+    "vault-receipt.schema.json": "6edca1d91fe800a14fd5262deaa8f217c3552321243fa3b972be32a4b4d7e662",
+    "vault-tier.schema.json": "c4750e863d605aed94e3290d670dc54b1547e971e61f830c015ab6c411736b5d"
   }
 }
