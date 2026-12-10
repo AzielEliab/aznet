@@ -37,6 +37,25 @@ export const SHELF_MIN = 3;
 export const STATUS = "NOT-READY";
 
 const AZNET_NAMES = new Set(["packet_hash", "frame_hash", "ack_hashes"]);
+const RECEIPT_KEYS = new Set([
+  "v",
+  "author",
+  "license",
+  "packet_hash",
+  "frame_hash",
+  "ack_hashes",
+  "tier",
+  "ciphertext_sha256",
+  "hashes",
+  "linkage",
+  "self_attested",
+  "attestation",
+  "decryption_complete",
+  "status",
+  "quarantine_durable",
+  "rehash",
+  "binding",
+]);
 const LUMEN_NAMES = new Set(["custodial", "quarantine"]);
 const DOORS = [
   ["jeeves", "oracle"],
@@ -189,6 +208,12 @@ function needAccess(options, tier) {
   return vaultAccess({ band: options.band, op: "write", role: options.role, tier });
 }
 
+const CIPHERTEXT_PATTERN = /^[A-Za-z0-9._~-]+$/;
+
+function ciphertextOk(ciphertext) {
+  return typeof ciphertext === "string" && CIPHERTEXT_PATTERN.test(ciphertext);
+}
+
 function storeCipher(input) {
   if (input.lumen_encrypted === true) return refuse("AZN-VAULT-LUMEN-ENCRYPT-CLAIM");
   if (isPointerObserver(input.key_role)) return refuse("AZN-VAULT-POINTER-OBSERVER-KEY");
@@ -196,6 +221,7 @@ function storeCipher(input) {
     if (Object.hasOwn(input, banned)) return refuse("AZN-VAULT-PLAINTEXT");
   }
   if (typeof input.ciphertext !== "string" || input.ciphertext.length === 0) return refuse("AZN-VAULT-CIPHERTEXT-ABSENT");
+  if (!ciphertextOk(input.ciphertext)) return refuse("AZN-VAULT-CIPHERTEXT-MUTATED");
   if (Object.hasOwn(input, "stored") && input.stored !== input.ciphertext) return refuse("AZN-VAULT-CIPHERTEXT-MUTATED");
   return pass({ ciphertext: input.ciphertext });
 }
@@ -346,6 +372,7 @@ export function admitHandoff(spool, input, options = {}) {
 export function assembleReceipt({ packet_hash, frame_hash, ack_hashes, tier, custodial_hex, quarantine_hex, ciphertext }) {
   if (!TIERS.includes(tier)) return refuse("AZN-VAULT-TIER-ORDER");
   if (typeof ciphertext !== "string" || ciphertext.length === 0) return refuse("AZN-VAULT-CIPHERTEXT-ABSENT");
+  if (!ciphertextOk(ciphertext)) return refuse("AZN-VAULT-CIPHERTEXT-MUTATED");
   const hashes = hashesOk(packet_hash, frame_hash, ack_hashes);
   if (!hashes.ok) return hashes;
   const labeled = [
@@ -388,7 +415,9 @@ function receiptFields(body) {
   if (body.author !== AUTHOR) return refuse("AZN-VAULT-LINKAGE");
   if (body.linkage !== LINKAGE) return refuse("AZN-VAULT-LINKAGE");
   if (body.self_attested !== true || body.attestation !== "self") return refuse("AZN-VAULT-LINKAGE");
-  if (Object.hasOwn(body, "sig")) return refuse("AZN-VAULT-LINKAGE");
+  for (const key of Object.keys(body)) {
+    if (!RECEIPT_KEYS.has(key)) return refuse("AZN-VAULT-LINKAGE");
+  }
   if (body.status !== STATUS) return refuse("AZN-VAULT-STATUS");
   if (body.decryption_complete !== false) return refuse("AZN-VAULT-DECRYPT-CLAIM");
   if (body.quarantine_durable !== false) return refuse("AZN-VAULT-QUARANTINE-NOT-DURABLE");

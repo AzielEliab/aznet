@@ -242,7 +242,9 @@ The required relationship is **functional order / pairing only**:
 writes. AZ Browser may view side-net status from its own UI by calling
 this runtime. Products stay separate.
 
-Lumen frames are accepted only if Ed25519-signed by a pinned Lumen key, scoped, and passing the strict parser (`contract/vault-layer.md`). A frame that fails that check is refused. Do **not** wire AZInterface, AZ-OS Hub, or Interface products.
+Do **not** wire Lumen, AZInterface, AZ-OS Hub, or Interface products.
+
+Update 2026-12-10: the line above stays as first published. The vault interface in `contract/vault-layer.md` is NOT-READY. `decryption_complete` is false. Carriers are NOT-READY. The running product does not accept a Lumen frame.
 
 ## Cross-links
 

@@ -20,7 +20,7 @@ Promotion has no scheduler. `scheduler: true` refuses `AZN-VAULT-NO-SCHEDULER`. 
 
 Age counts from first admission, not from each step. `age_from` is `first_admission`. Any other basis refuses `AZN-VAULT-AGE-BASIS`. Age and traffic timing are parameters whose values are TBD. The published tier records store `null` and the status `TBD`. This repo does not invent a duration. A missing age refuses `AZN-VAULT-TIER-AGE-UNSET`. A missing traffic timing refuses `AZN-VAULT-TIER-TIMING-UNSET`. When the three timings are present they must differ. Equals refuse `AZN-VAULT-TIER-TIMING-SAME`. A handoff record keeps age and timing at `null` even if a caller passes a number.
 
-## Dual lattice
+## Primary/secondary lattice
 
 `primary` is online. `secondary` is offline. The tiebreak is `synced`. Frames that arrive on an offline carrier land on `secondary`: `photon_qr`, `sd_card`, `usb`, and `nfc`. An online frame lands on `primary`. Sync uses the tiebreak and does not copy the frame onto the other lattice.
 
@@ -33,13 +33,13 @@ A frame hash that is already on either lattice refuses `LATTICE-DOUBLE`. A sync 
 | Spine frame, AZnet lattice link, handoff, receipt binding, `packet_hash`, `frame_hash`, ack rollup | `sha256-sorted-canonical` | SHA-256 over sorted-key canonical JSON. Same bytes as [plane-p-frame.md](plane-p-frame.md). |
 | Lumen custodial chain and Lumen quarantine chain | `sha512-insertion-order` | The receipt stores the digest and the rule label. This checker does not calculate it. |
 
-A digest is not re-hashed under the other rule. `rehash: true`, a `preimage` field, a swapped rule, or a call that asks this checker to cross the boundary refuses `AZN-VAULT-HASH-RULE-CROSS`. An AZnet label whose hex does not match the bound field, or a binding that is not the SHA-256 of the canonical body, refuses `AZN-VAULT-HASH-MISMATCH`. The receipt carries each hash with its rule label. Linkage is the string `hash-linked, unsigned`. `self_attested` is true and `attestation` is `self`. There is no receipt signing path. A `sig` field refuses `AZN-VAULT-LINKAGE`. If a signing path is added later, it has to verify with an Ed25519 key the caller already holds. This repo does not generate that key.
+A digest is not re-hashed under the other rule. `rehash: true`, a `preimage` field, a swapped rule, or a call that asks this checker to cross the boundary refuses `AZN-VAULT-HASH-RULE-CROSS`. An AZnet label whose hex does not match the bound field, or a binding that is not the SHA-256 of the canonical body, refuses `AZN-VAULT-HASH-MISMATCH`. The receipt carries each hash with its rule label. Linkage is the string `hash-linked, unsigned`. `self_attested` is true and `attestation` is `self`. There is no receipt signing path. A field outside the receipt schema refuses `AZN-VAULT-LINKAGE`. That includes `sig`, `signature`, `signed_by`, `signer`, `public_key`, `key_id`, and `hmac`. If a signing path is added later, it has to verify with an Ed25519 key the caller already holds. This repo does not generate that key.
 
 The Lumen hex on the first receipt is stored as given. This checker does not recompute it. A later receipt whose bytes differ, including a swap of either Lumen digest, refuses `AZN-VAULT-RECEIPT-OVERWRITE` and leaves the first receipt in place.
 
 ## Ciphertext
 
-The vault keeps the encrypted packet contents. Vault ciphertext is the AZnet-side frame ciphertext, stored as the same string that arrived. Cipher, nonce, and size limits sit outside this interface. This file does not name a cipher, a nonce, or a maximum size. This contract does not claim that Lumen encrypted those bytes. A `lumen_encrypted: true` claim refuses `AZN-VAULT-LUMEN-ENCRYPT-CLAIM`. A stored string that differs from the received string refuses `AZN-VAULT-CIPHERTEXT-MUTATED`. A missing ciphertext refuses `AZN-VAULT-CIPHERTEXT-ABSENT`.
+The vault keeps the encrypted packet contents. Vault ciphertext is the AZnet-side frame ciphertext, stored as the same string that arrived. Cipher, nonce, and size limits sit outside this interface. This file does not name a cipher, a nonce, or a maximum size. The ciphertext string must match `[A-Za-z0-9._~-]`. A lone surrogate is outside that set and refuses `AZN-VAULT-CIPHERTEXT-MUTATED`. This contract does not claim that Lumen encrypted those bytes. A `lumen_encrypted: true` claim refuses `AZN-VAULT-LUMEN-ENCRYPT-CLAIM`. A stored string that differs from the received string refuses `AZN-VAULT-CIPHERTEXT-MUTATED`. A missing ciphertext refuses `AZN-VAULT-CIPHERTEXT-ABSENT`.
 
 The spine frame still refuses `payload`, `keys`, `user_content`, `plaintext`, and `ciphertext` on the frame itself. Those first four names are also refused on the handoff. The handoff is the record that keeps ciphertext. It does not decrypt it.
 
@@ -58,6 +58,8 @@ The spool holds a packet until a vault receipt names that same `packet_hash` and
 A second handoff for the same packet and frame, with any different field, refuses `AZN-VAULT-HANDOFF-OVERWRITE`. A different trigger is that refusal. The first handoff object stays in place. An identical handoff is a replay and does not replace it.
 
 The receipt stores `ciphertext_sha256`, the SHA-256 of the ciphertext string's UTF-8 bytes. That digest is not the sorted-key canonical hash. Commit refuses `AZN-VAULT-REHOLD` when the digest is not the handoff ciphertext. Release refuses the same code when the held ciphertext digest is not the receipt digest, and it leaves the packet in place. A hold after a receipt already exists for those hashes refuses `AZN-VAULT-REHOLD` and does not store the new ciphertext. The old receipt cannot delete a later packet.
+
+Those hashes cannot be held again. Recovery is a new `packet_hash` and a new `frame_hash`. The old receipt and the old handoff stay. There is no path that puts a different ciphertext under the hashes a receipt already names.
 
 The first receipt can be minted by a caller who passes the scope gate, the key-path hook, and the ACL write for that receipt's tier. Oracle or Guards are required when the write is band 200 or the tier is `historical_master`. They are not required for a lower band on `first_layer` or `midterm`. The mint is self-attested. It does not prove the Lumen digests.
 
@@ -116,7 +118,7 @@ Nothing in quarantine is durable beyond the operator's local quarantine path. `d
 | `AZN-VAULT-RECEIPT-BIND` | Receipt `ack_hashes` are not the handoff `ack_hashes`. |
 | `AZN-VAULT-RECEIPT-OVERWRITE` | A second receipt differs, including a Lumen digest swap. |
 | `AZN-VAULT-REHOLD` | A hold while a receipt already names those hashes, a receipt digest that is not the handoff ciphertext, or a release whose held ciphertext digest is not the receipt digest. The packet is not stored or not deleted. |
-| `AZN-VAULT-LINKAGE` | Linkage is not `hash-linked, unsigned`, `self_attested` is not true, `attestation` is not `self`, a `sig` is present, or the receipt version or author is wrong. |
+| `AZN-VAULT-LINKAGE` | Linkage is not `hash-linked, unsigned`, `self_attested` is not true, `attestation` is not `self`, the receipt version or author is wrong, or a field outside the receipt schema is present. |
 | `AZN-VAULT-STATUS` | Status is not `NOT-READY`. |
 | `AZN-VAULT-DECRYPT-CLAIM` | `decryption_complete` is not false. |
 | `AZN-VAULT-INPUT` | Object is not plain data. |
