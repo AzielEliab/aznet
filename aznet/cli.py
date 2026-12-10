@@ -62,7 +62,7 @@ Advanced:
   stamp      Stamp one 64-character hash
   memorial   Append a memorial record
   withdraw   Withdraw this node
-  witness    Check the UI witness hash
+  witness    Measure the loaded AZnet UI template
   lattice    Count linked receipts
   names      Mesh-name rules for .aziel
   sidenet    Mesh sidenet map (Cap-7 DNS, bearers, survival)
@@ -232,7 +232,7 @@ def _build_parser() -> FriendlyParser:
     _json_arg(p_time, suppress=True)
     p_time.add_argument("--ledger", default=None)
 
-    p_wit = sub.add_parser("witness", help="Check the UI witness hash.")
+    p_wit = sub.add_parser("witness", help="Measure the loaded AZnet UI template.")
     _json_arg(p_wit, suppress=True)
     p_wit.add_argument("--hash", default=None, dest="witness_hash")
     p_wit.add_argument("--ledger", default=None)

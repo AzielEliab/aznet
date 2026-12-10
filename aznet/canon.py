@@ -158,6 +158,10 @@ def sha256_text(text: str) -> str:
 
 
 def witness_digest() -> str:
-    """Mandatory UI witness hash. If the UI is altered, this no longer matches."""
+    """SHA-256 of the marker, the required section ids, and the spec.
+
+    This does not measure the UI that is loaded. ``aznet.witness``
+    measures the template bytes and the ``aznet.ui`` launch file.
+    """
     joined = MARKER + "|" + "|".join(WITNESS_SECTIONS) + "|" + SPEC
     return sha256_text(joined)

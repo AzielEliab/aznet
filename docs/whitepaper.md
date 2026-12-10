@@ -124,11 +124,25 @@ is still a control-plane / demo garden.
 
 ## 7. UI witness
 
-The UI is part of the product law. Required sections: garden,
-memorial, stamps, receipts, pair, unlock, staticclock. The witness
-hash is SHA-256 of the marker, the section list, and the spec. If the
-hash does not match, AZNet terminates and writes a Memorial
+The local AZnet page is served by `aznet ui` from `aznet.ui`. A witness
+measures two byte strings on that launch path: the UI template loaded
+in this process (`PAGE`, before per-request substitutions) and the
+`aznet/ui.py` file itself. Each measurement is compared with the digest
+pinned in `aznet.witness`. The recorded `witness_hash` is the template
+digest. A SHA-256 of the marker, the section ids, and the spec does not
+attest the loaded UI. If either measurement differs, or the presented
+digest is not the template measurement, AZnet writes a Memorial
 (`ui_altered`).
+
+This attests those two byte strings on this process. It does not attest
+the document a browser has executed, a Worker deployment, or a
+signature. No signature is checked.
+
+The Worker route `POST /v1/witness` still compares the section-list
+digest. That comparison does not measure the homepage bytes.
+
+Required section ids in the template: garden, memorial, stamps,
+receipts, pair, unlock, staticclock.
 
 Marker: `Truth Is No Defense — .AZNet — AZ.`
 
