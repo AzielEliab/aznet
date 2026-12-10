@@ -645,6 +645,8 @@ function linkRefusal(tip, seq, prev) {
 
 const SEEN_BOUND = 4096;
 const SEEN_TTL = 86400;
+export const BLE_DEFAULT_PAYLOAD = 20;
+export const CHUNK_HEADER_BYTES = 74;
 
 function frameText(text) {
   if (typeof text === "string") return text;
@@ -732,6 +734,51 @@ export function forwardFrame(chain, text, options = {}) {
     forwarded: true,
     decryption_complete: false,
   };
+}
+
+export function readFileDrop(bytes) {
+  const raw = Buffer.isBuffer(bytes) ? bytes : frameText(bytes) === null ? null : Buffer.from(bytes, "utf8");
+  if (!raw) return { ...refused("frame json refused", "MALFORMED_JSON"), decryption_complete: false };
+  const nl = raw.indexOf(0x0a);
+  if (nl < 0) return { ...refused("file drop header refused", "FILE-DROP-HEADER"), decryption_complete: false };
+  const headerLine = raw.subarray(0, nl).toString("utf8");
+  let header;
+  try {
+    header = parseStrictJson(headerLine);
+  } catch (err) {
+    return { ...refused(strictReason(err), err instanceof StrictJsonError ? err.code : "MALFORMED_JSON"), decryption_complete: false };
+  }
+  if (!header || header.v !== "AZN-FILE-DROP-1.0" || headerLine !== canonical(header)) {
+    return { ...refused("file drop header refused", "FILE-DROP-HEADER"), decryption_complete: false };
+  }
+  if (!Number.isSafeInteger(header.count) || header.count < 0 || header.count > 64) {
+    return { ...refused("file drop count refused", "FILE-DROP-COUNT"), decryption_complete: false };
+  }
+  if (typeof header.file_hash !== "string" || !/^[0-9a-f]{64}$/.test(header.file_hash)) {
+    return { ...refused("file drop hash refused", "FILE-DROP-HASH"), decryption_complete: false };
+  }
+  const frames = [];
+  let offset = nl + 1;
+  for (let i = 0; i < header.count; i += 1) {
+    if (offset + 4 > raw.length) return { ...refused("file drop truncated", "FILE-DROP-TRUNCATED"), decryption_complete: false };
+    const size = raw.readUInt32BE(offset);
+    offset += 4;
+    if (size > 65536) return { ...refused("file drop oversize", "FILE-DROP-OVERSIZE"), decryption_complete: false };
+    if (offset + size + 32 > raw.length) {
+      return { ...refused("file drop truncated", "FILE-DROP-TRUNCATED"), decryption_complete: false };
+    }
+    const frame = raw.subarray(offset, offset + size);
+    offset += size;
+    const hash = raw.subarray(offset, offset + 32);
+    offset += 32;
+    const digest = crypto.createHash("sha256").update(frame).digest();
+    if (!digest.equals(hash)) return { ...refused("file drop hash refused", "FILE-DROP-HASH"), decryption_complete: false };
+    frames.push(frame);
+  }
+  if (offset !== raw.length) return { ...refused("file drop trailing bytes", "FILE-DROP-TRAILING"), decryption_complete: false };
+  const fileHash = crypto.createHash("sha256").update(Buffer.concat(frames)).digest("hex");
+  if (fileHash !== header.file_hash) return { ...refused("file drop hash refused", "FILE-DROP-HASH"), decryption_complete: false };
+  return { ok: true, reason: "", frames, decryption_complete: false };
 }
 
 const CAP7_REAL = ["azgrid", "azcloak", "azvault", "azshift"];

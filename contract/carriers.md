@@ -165,7 +165,7 @@ Fountain codes are optional. This draft requires none and names no parameter set
 
 `d2d_bluetooth` is BLE GATT or RFCOMM. The D2D row arms when Bluetooth hardware is present (`ARMED-when-HW`) and refuses `QNM-RADIO-ABSENT` when it is absent. BlueZ presence is not a demonstrated hop. This draft does not claim a GATT service or an RFCOMM channel number. Those belong to the two-host proof.
 
-BLE GATT chunks to the negotiated ATT payload, which is the ATT MTU minus 3 bytes. When no MTU exchange has happened, the cap is 20 bytes. A frame that fits goes in one write. A larger frame uses the chunk layout above, and the cap applies to the whole chunk.
+BLE GATT chunks to the negotiated ATT payload, which is the ATT MTU minus 3 bytes. When no MTU exchange has happened, the cap is 20 bytes. The chunk header is 74 bytes, which is larger than that 20-byte payload, so the default write cannot carry a chunk. The hop refuses that write as oversize until an MTU exchange raises the payload to at least 74 bytes plus the slice. A frame that fits in the negotiated payload goes in one write. A larger frame uses the chunk layout above, and the cap applies to the whole chunk.
 
 RFCOMM is a byte stream. It uses the serial framing in the next section, not the QR chunk. The bytes after reassembly are the raw frame.
 
@@ -189,7 +189,7 @@ A PC with only Bluetooth still syncs, once this carrier has a two-host proof. Un
 
 The file starts with one line of canonical JSON. Keys sort as `count`, `file_hash`, `v`. Separators are a comma and a colon. No extra whitespace. `v` is `AZN-FILE-DROP-1.0`. `count` is the number of frames. `file_hash` is SHA-256 of the raw frame bytes concatenated in order, without the length prefixes and without the per-frame hashes.
 
-After that line, `count` records follow. Each record is the serial framing: 4-byte length, the raw frame, 32-byte frame hash. A reader checks each frame hash, then `file_hash`, then runs the normal verify on each frame. A bad hash, a bad count, or a failed verify drops that file. The reader does not rewrite a frame inside it.
+After that line, `count` records follow. Each record is the serial framing: 4-byte length, the raw frame, 32-byte frame hash. A reader checks each frame hash, then `file_hash`, then runs the normal verify on each frame. Bytes after the last record are trailing bytes. The reader refuses `FILE-DROP-TRAILING` and forwards nothing. A bad hash, a bad count, or a failed verify drops that file. The reader does not rewrite a frame inside it.
 
 Caps: at most 64 frames, each at most 65536 bytes, and the file at most 1 MiB. Over that is oversize. A missing volume is `QNM-RADIO-ABSENT`. A volume that is present is `ARMED-when-HW`. Both rows are NOT-READY. The shelf attest for Plane C USB is a different file and stays out of this path.
 
@@ -200,6 +200,8 @@ Caps: at most 64 frames, each at most 65536 bytes, and the file at most 1 MiB. O
 `d2d_wifi` is 802.11, including Wi-Fi Direct. Both modes move the raw frame. A channel-plane cite is not this hop. Absent radio is `QNM-RADIO-ABSENT`. Present radio is `ARMED-when-HW`. The D2D paper already says the Wi-Fi Direct exchange is not demonstrated.
 
 `d2d_rf` is the cellular / ModemManager hop beyond Wi-Fi and Bluetooth. It is not `am`, `fm`, `xm_sdars`, or `sat_rx`. Those four stay sub-rows. The hop does not transmit on AM or FM. Absent radio is `QNM-RADIO-ABSENT`. An SDR on the bench does not make a band into this hop, and it does not make the hop a working exchange.
+
+`plc` is a qnm-node via (`qnsd/vias/plc.py` on the pinned sha) and is outside this contract. It is not a carrier row, not a matrix column, and not a bearer name. Power-line bytes are not a forward.
 
 ## Security
 

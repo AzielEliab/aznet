@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   BEARERS,
+  BLE_DEFAULT_PAYLOAD,
   CARRIERS,
+  CHUNK_HEADER_BYTES,
   GENESIS,
   WIRE,
   acceptFrame,
@@ -12,6 +14,7 @@ import {
   emptyChain,
   forwardFrame,
   parseStrictJson,
+  readFileDrop,
   verifyFrameBytes,
 } from "../lib/spine.mjs";
 import { pair, withSig } from "./helpers.mjs";
@@ -152,6 +155,58 @@ test("am, fm, and sat_rx stay ingress-only", () => {
       for (const value of Object.values(row.to)) assert.equal(value, "HELD");
     }
   }
+});
+
+function paidColumnViolations(matrix) {
+  const hits = [];
+  for (const row of matrix.rows) {
+    if (row.to.xm !== "HELD") hits.push(`${row.from}->xm`);
+    if (row.to.sat !== "HELD") hits.push(`${row.from}->sat`);
+  }
+  return hits;
+}
+
+test("xm and sat columns stay HELD", () => {
+  const matrix = parseMatrix(spec);
+  assert.deepEqual(paidColumnViolations(matrix), []);
+  const mutant = {
+    cols: matrix.cols,
+    rows: matrix.rows.map((row) => {
+      if (row.from === "xm" || row.from === "sat") return row;
+      return { ...row, to: { ...row.to, xm: "R", sat: "R" } };
+    }),
+  };
+  assert.equal(paidColumnViolations(mutant).length, 24);
+  assert.equal(CARRIERS.find((row) => row.id === "xm_sdars").transmit, false);
+  assert.equal(CARRIERS.find((row) => row.id === "satellite_relay").transmit, false);
+});
+
+function absentViolations(rows) {
+  return ["d2d_serial", "sd_card"].filter((id) => {
+    const row = rows.find((item) => item.id === id);
+    return !row || !row.absent.includes("QNM-RADIO-ABSENT");
+  });
+}
+
+test("serial and sd_card refuse QNM-RADIO-ABSENT when absent", () => {
+  const rows = parseReadiness(spec);
+  assert.deepEqual(absentViolations(rows), []);
+  const mutant = rows.map((row) => (row.id === "d2d_serial" || row.id === "sd_card" ? { ...row, absent: "missing volume" } : row));
+  assert.deepEqual(absentViolations(mutant), ["d2d_serial", "sd_card"]);
+});
+
+function readinessRowViolations(rows) {
+  const ids = new Set(rows.map((row) => row.id));
+  return ["d2d_nfc", "sd_card"].filter((id) => !ids.has(id));
+}
+
+test("d2d_nfc and sd_card stay in the readiness table", () => {
+  const rows = parseReadiness(spec);
+  assert.deepEqual(readinessRowViolations(rows), []);
+  assert.equal(rows.find((row) => row.id === "d2d_nfc").readiness, "NOT-READY");
+  assert.equal(rows.find((row) => row.id === "sd_card").readiness, "NOT-READY");
+  assert.deepEqual(readinessRowViolations(rows.filter((row) => row.id !== "d2d_nfc")), ["d2d_nfc"]);
+  assert.deepEqual(readinessRowViolations(rows.filter((row) => row.id !== "sd_card")), ["sd_card"]);
 });
 
 test("a bridge holds the previous frame, refuses otherwise, and does not rewrite", () => {
@@ -336,6 +391,60 @@ test("a hostile chain refuses and does not throw", () => {
   const out = forwardFrame(hostile, text);
   assert.equal(out.code, "BRIDGE-CHAIN-REFUSED");
   assert.equal(out.forwarded, false);
+});
+
+test("another sender cannot reuse a held prev_hash", () => {
+  const { a, b } = pair();
+  const payload = Buffer.from(frameVector.payload_utf8, "utf8");
+  const chain = emptyChain();
+  const opened = acceptFrame(chain, frameVector.frame, { ...ALLOW, payload, expected_tip: GENESIS });
+  assert.equal(opened.ok, true, opened.reason);
+  const alice = chain.tips.packets[a.handle].hash;
+  const foreign = forwardFrame(chain, canonical(packet(b, a, 1, alice, payload)));
+  assert.equal(foreign.code, "BRIDGE-PREV-MISMATCH");
+  assert.equal(foreign.forwarded, false);
+  assert.equal(foreign.decryption_complete, false);
+});
+
+test("decryption_complete stays false and the BLE cap stays 20", () => {
+  const forwarded = forwardFrame(emptyChain(), canonical(frameVector.frame));
+  assert.equal(forwarded.decryption_complete, false);
+  assert.equal(forwarded.ok, true, forwarded.reason);
+  const falses = spec.match(/decryption_complete` stays false/g) || [];
+  assert.equal(falses.length >= 2, true);
+  assert.equal(spec.includes("decryption_complete` stays true"), false);
+  assert.equal(spec.includes("decryption_complete stays true"), false);
+  assert.equal(BLE_DEFAULT_PAYLOAD, 20);
+  assert.equal(CHUNK_HEADER_BYTES, 74);
+  assert.equal(BLE_DEFAULT_PAYLOAD < CHUNK_HEADER_BYTES, true);
+  assert.equal(spec.includes("512"), false);
+  assert.match(spec, /the cap is 20 bytes/);
+  assert.match(spec, /74 bytes, which is larger than that 20-byte payload/);
+  const cap = spec.match(/the cap is (\d+) bytes/);
+  assert.equal(cap && cap[1], "20");
+});
+
+test("trailing bytes after a file drop are refused", () => {
+  const frame = Buffer.from("drop-frame", "utf8");
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(frame.length);
+  const hash = createHash("sha256").update(frame).digest();
+  const body = Buffer.concat([len, frame, hash]);
+  const header = canonical({ count: 1, file_hash: createHash("sha256").update(frame).digest("hex"), v: "AZN-FILE-DROP-1.0" });
+  const file = Buffer.concat([Buffer.from(`${header}\n`, "utf8"), body]);
+  const read = readFileDrop(file);
+  assert.equal(read.ok, true, read.reason);
+  assert.equal(read.decryption_complete, false);
+  assert.equal(read.frames.length, 1);
+  const trailed = readFileDrop(Buffer.concat([file, Buffer.from([0x00])]));
+  assert.equal(trailed.ok, false);
+  assert.equal(trailed.code, "FILE-DROP-TRAILING");
+  assert.equal(trailed.decryption_complete, false);
+  assert.match(spec, /refuses `FILE-DROP-TRAILING`/);
+  assert.match(spec, /`plc` is a qnm-node via/);
+  assert.equal(spec.includes("not a carrier row"), true);
+  assert.equal(CARRIERS.some((row) => row.id === "plc" || row.bearer === "plc"), false);
+  assert.equal(BEARERS.includes("plc"), false);
 });
 
 test("spec sentences are pinned by meaning", () => {
