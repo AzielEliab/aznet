@@ -189,6 +189,7 @@ function minted(extra = {}) {
     tier: "first_layer",
     custodial_hex: vector.custodial_hex,
     quarantine_hex: vector.quarantine_hex,
+    ciphertext: CIPHER,
     ...extra,
   });
 }
@@ -279,6 +280,7 @@ test("the spool refuses deletion until a receipt binds both hashes", () => {
     tier: "first_layer",
     custodial_hex: vector.custodial_hex,
     quarantine_hex: vector.quarantine_hex,
+    ciphertext: CIPHER,
   });
   assert.equal(built.ok, true, built.code);
   assert.equal(canonical(built.receipt), vector.receipt_canonical_utf8);
@@ -636,6 +638,7 @@ test("refusal mutants", () => {
         tier: "first_layer",
         custodial_hex: vector.custodial_hex,
         quarantine_hex: vector.quarantine_hex,
+        ciphertext: CIPHER,
       }).receipt;
       receipt.status = "READY";
       return commitReceipt(spool, receipt, gate());
@@ -650,6 +653,7 @@ test("refusal mutants", () => {
         tier: "first_layer",
         custodial_hex: vector.custodial_hex,
         quarantine_hex: vector.quarantine_hex,
+        ciphertext: CIPHER,
       }).receipt;
       receipt.decryption_complete = true;
       return commitReceipt(spool, receipt, gate());
@@ -702,6 +706,53 @@ test("refusal mutants", () => {
     rule: "sha512-insertion-order",
     side: "lumen",
   }).recomputed, false);
+});
+
+test("a re-hold after release is not deleted by the stale receipt", () => {
+  const spool = admittedSpool();
+  const id = packetId();
+  const handoff = spool.handoffs[id];
+  assert.equal(commitReceipt(spool, minted().receipt, gate()).ok, true);
+  assert.equal(releaseSpool(spool, packetBody(), gate()).deleted, true);
+  assert.equal(Object.hasOwn(spool.packets, id), false);
+  const again = holdPacket(spool, { ...packetBody(), ciphertext: "other-ciphertext" }, gate());
+  assert.equal(again.code, "AZN-VAULT-REHOLD");
+  assert.equal(again.decryption_complete, false);
+  assert.equal(Object.hasOwn(spool.packets, id), false);
+  assert.equal(spool.handoffs[id], handoff);
+  assert.equal(handoff.ciphertext, CIPHER);
+  spool.packets[id] = {
+    packet_hash: vector.packet_hash,
+    frame_hash: vector.frame_hash,
+    ciphertext: "other-ciphertext",
+  };
+  const released = releaseSpool(spool, packetBody(), gate());
+  assert.equal(released.code, "AZN-VAULT-REHOLD");
+  assert.equal(spool.packets[id].ciphertext, "other-ciphertext");
+  assert.equal(spool.handoffs[id].ciphertext, CIPHER);
+});
+
+test("promotion re-issues the receipt tier and release uses that tier", () => {
+  const spool = admittedSpool();
+  const id = packetId();
+  assert.equal(commitReceipt(spool, minted().receipt, gate()).ok, true);
+  const moved = promoteTier(spool, place(), gate({ to: "midterm", tiers: operatorTiers() }));
+  assert.equal(moved.ok, true, moved.code);
+  assert.equal(moved.receipt_reissued, true);
+  assert.equal(spool.receipts[id].tier, "midterm");
+  const copy = { ...spool.receipts[id] };
+  delete copy.binding;
+  assert.equal(sha256Hex(canonicalBytes(copy)), spool.receipts[id].binding);
+  assert.equal(
+    promoteTier(spool, place("midterm"), gate({ to: "historical_master", band: 200, tiers: operatorTiers() })).ok,
+    true,
+  );
+  assert.equal(spool.receipts[id].tier, "historical_master");
+  const denied = releaseSpool(spool, packetBody(), gate({ band: 1 }));
+  assert.equal(denied.code, "AZN-VAULT-ACL-MASTER-ROLE");
+  assert.equal(spool.packets[id].ciphertext, CIPHER);
+  const released = releaseSpool(spool, packetBody(), gate({ band: 200 }));
+  assert.equal(released.deleted, true);
 });
 
 test("a self-attested receipt is only an ordering guard", () => {
@@ -763,7 +814,7 @@ test("differing handoffs and receipts stay in place", () => {
   const rollback = commitReceipt(spool, minted({ tier: "first_layer" }).receipt, gate());
   assert.equal(rollback.code, "AZN-VAULT-TIER-ORDER");
   assert.equal(spool.tiers[id], "historical_master");
-  assert.equal(spool.receipts[id].tier, "first_layer");
+  assert.equal(spool.receipts[id].tier, "historical_master");
 });
 
 test("lattice writes require the key hook and an acl write", () => {
@@ -947,6 +998,7 @@ test("each refusal code has a killing behavioral check", () => {
     "MALFORMED_JSON",
     "DUPLICATE_JSON_KEY",
     "NONCANONICAL_NUMBER",
+    "AZN-VAULT-REHOLD",
   ]);
   for (const code of also) covered.add(code);
   for (const code of new Set(literals)) assert.equal(covered.has(code), true, code);

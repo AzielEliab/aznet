@@ -50,6 +50,7 @@
       "6ac8f3e16bfbdac20b290db7d7b54caad5b691a12f2ac6ec0214755668d251fd"
     ],
     "tier": "first_layer",
+    "ciphertext_sha256": "4d8189f4a05bc22558fca98c81d1e3f4bb6332906b24d4835db55065e12d4099",
     "hashes": [
       {
         "name": "packet_hash",
@@ -89,10 +90,10 @@
     "status": "NOT-READY",
     "quarantine_durable": false,
     "rehash": false,
-    "binding": "201301f95f53b0bb0eef9b33cb8849534e412ac71539465832a0cab337dc13ea"
+    "binding": "5ade75dc7d58585a96ca2a3e03732ddd652d8e012d267a7e5f07d98dd70dc892"
   },
-  "receipt_canonical_utf8": "{\"ack_hashes\":[\"6ac8f3e16bfbdac20b290db7d7b54caad5b691a12f2ac6ec0214755668d251fd\"],\"attestation\":\"self\",\"author\":\"Aziel Eliab\",\"binding\":\"201301f95f53b0bb0eef9b33cb8849534e412ac71539465832a0cab337dc13ea\",\"decryption_complete\":false,\"frame_hash\":\"117a3f130a23d1d10a1e8332a1bd3af66b3d3c28de2e9dd4121a72829f759379\",\"hashes\":[{\"hex\":\"6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445\",\"name\":\"packet_hash\",\"rule\":\"sha256-sorted-canonical\",\"side\":\"aznet\"},{\"hex\":\"117a3f130a23d1d10a1e8332a1bd3af66b3d3c28de2e9dd4121a72829f759379\",\"name\":\"frame_hash\",\"rule\":\"sha256-sorted-canonical\",\"side\":\"aznet\"},{\"hex\":\"74362970f81661f0ea385fc30b118502d01caa389ed95b39bfada3e86b1fb09a\",\"name\":\"ack_hashes\",\"rule\":\"sha256-sorted-canonical\",\"side\":\"aznet\"},{\"hex\":\"8b8a10ae3084a16f8001448032f1874110f9528b96a4ad1c4a44684cfcdcc3d803e4f5ac55d07c82ebcca971d1050d0f3b4cac733c9d9fea05029d5e7e02e893\",\"name\":\"custodial\",\"rule\":\"sha512-insertion-order\",\"side\":\"lumen\"},{\"hex\":\"1444e9a7caaa24536a32be9dd6988a27f75589008df9c0128df2a692505a811e21aaf1ff5051c5c35fba8393985cc0f7870bf0695cf51a8f9c0aae6fe78e86d7\",\"name\":\"quarantine\",\"rule\":\"sha512-insertion-order\",\"side\":\"lumen\"}],\"license\":\"Apache-2.0\",\"linkage\":\"hash-linked, unsigned\",\"packet_hash\":\"6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445\",\"quarantine_durable\":false,\"rehash\":false,\"self_attested\":true,\"status\":\"NOT-READY\",\"tier\":\"first_layer\",\"v\":\"AZN-VAULT-RECEIPT-1.0\"}",
-  "receipt_sha256": "13de0955d70e38f1534aca429279f14337c8badc402fd29db302937c0c26611e",
+  "receipt_canonical_utf8": "{\"ack_hashes\":[\"6ac8f3e16bfbdac20b290db7d7b54caad5b691a12f2ac6ec0214755668d251fd\"],\"attestation\":\"self\",\"author\":\"Aziel Eliab\",\"binding\":\"5ade75dc7d58585a96ca2a3e03732ddd652d8e012d267a7e5f07d98dd70dc892\",\"ciphertext_sha256\":\"4d8189f4a05bc22558fca98c81d1e3f4bb6332906b24d4835db55065e12d4099\",\"decryption_complete\":false,\"frame_hash\":\"117a3f130a23d1d10a1e8332a1bd3af66b3d3c28de2e9dd4121a72829f759379\",\"hashes\":[{\"hex\":\"6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445\",\"name\":\"packet_hash\",\"rule\":\"sha256-sorted-canonical\",\"side\":\"aznet\"},{\"hex\":\"117a3f130a23d1d10a1e8332a1bd3af66b3d3c28de2e9dd4121a72829f759379\",\"name\":\"frame_hash\",\"rule\":\"sha256-sorted-canonical\",\"side\":\"aznet\"},{\"hex\":\"74362970f81661f0ea385fc30b118502d01caa389ed95b39bfada3e86b1fb09a\",\"name\":\"ack_hashes\",\"rule\":\"sha256-sorted-canonical\",\"side\":\"aznet\"},{\"hex\":\"8b8a10ae3084a16f8001448032f1874110f9528b96a4ad1c4a44684cfcdcc3d803e4f5ac55d07c82ebcca971d1050d0f3b4cac733c9d9fea05029d5e7e02e893\",\"name\":\"custodial\",\"rule\":\"sha512-insertion-order\",\"side\":\"lumen\"},{\"hex\":\"1444e9a7caaa24536a32be9dd6988a27f75589008df9c0128df2a692505a811e21aaf1ff5051c5c35fba8393985cc0f7870bf0695cf51a8f9c0aae6fe78e86d7\",\"name\":\"quarantine\",\"rule\":\"sha512-insertion-order\",\"side\":\"lumen\"}],\"license\":\"Apache-2.0\",\"linkage\":\"hash-linked, unsigned\",\"packet_hash\":\"6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445\",\"quarantine_durable\":false,\"rehash\":false,\"self_attested\":true,\"status\":\"NOT-READY\",\"tier\":\"first_layer\",\"v\":\"AZN-VAULT-RECEIPT-1.0\"}",
+  "receipt_sha256": "109616021ee5128b93034e2848eaaca1b6b180d6affe9d1f40948f025fabf8bf",
   "tiers": [
     {
       "v": "AZN-VAULT-TIER-1.0",

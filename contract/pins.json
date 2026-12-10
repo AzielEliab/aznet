@@ -229,7 +229,7 @@
     "l0-resolution.md": "77544b02ee9a404462aeaf8f160a03f891c8b52733f4add8769dd55a4798a31a",
     "l0-resolution.schema.json": "b035f30ef1b8f8a77ba257f2f04b7c92610e1b9b388261e275e8422ef7a04cce",
     "lib/spine.mjs": "194c699ad85bf1598eef3f8445d939acc2053456e36301f50e3823b11fd41537",
-    "lib/vault.mjs": "607245f9ba45df724bf28aaf4f83f597c81fc0a0a0c481722a7d0b9ccaa7e22a",
+    "lib/vault.mjs": "f874393d5506355e854ab906d32a6b26ad8522c556f54084d3843774770b0185",
     "node-manifest.example.json": "a2f32f9395519e8e3662334bf16eb7fb67120b57c7f3a02f7872905e8c851522",
     "node-manifest.md": "51a0cb37779e379de150c5cf865e53288ab5cc9e4ea645b95bf8f55521637838",
     "node-manifest.schema.json": "6d86c06e833e9cb349da3d99eb9f756a8903ffed3ff935450e1df5edd2f8a287",
@@ -239,7 +239,7 @@
     "plane-p-frame.md": "e9535d9444b30292e4ffdf871a5dbac11346dd9d48a606bb3a703d29fbdc88b8",
     "plane-p-frame.schema.json": "09d7482b7ae24392275a911ad597d179a88fa351ad649e1dedf99adb6999f1cc",
     "plane-p-frame.vector.json": "82172a907de44ca2aff4c3cfe25f6f6497fef6a87751af536f957e66917a2dc1",
-    "receipt-envelope.md": "9af9fb88cb08ded1f7f19696cfb3bda1503fa2dfb1c69f145ee77593c85ea3ed",
+    "receipt-envelope.md": "e1e1a53eac21bba6fc0a4a26437e08fac1a3a5018494eac25c34222373a3edb1",
     "receipt-envelope.schema.json": "7e23e83d92a5887cd1cc0ee816de52fbd6a043d630f297ac4267c2b91dd4309d",
     "scope-confirm.json": "bd462a80af9c1fcca716699ab6e7dfafedbfa487c9263931b01ad8207f7475dc",
     "scope-confirm.md": "3cdfac1ae2fd72334618e997ee2b89e0060744c8f035d24d0789cb1d228a82f3",
@@ -255,11 +255,11 @@
     "test/receipt-envelope.test.mjs": "ec98d04f084499a00ee98f609049d8dfdfa69bca1b2b1bc6133fc798b6996a39",
     "test/scope-confirm.test.mjs": "71d2507a3e13f1188da9e8166ee8cc46ee1d30007fec05246b0b3e7931140cee",
     "test/strict-json.test.mjs": "9af9ddd830c3b0562e7e9e46efb75259fe0e903fdb79580e9a6c5c5e066db7a5",
-    "test/vault-layer.test.mjs": "9cebe0134017b0c7caca0183630df50f77439dd8daa8dc9ac4c2e8d69daa6afa",
+    "test/vault-layer.test.mjs": "73a0027827e2b4bdde69f7329511456b5bc46a237cd5ab6a95858e8f18397cf8",
     "vault-handoff.schema.json": "aa9d54448f76a9c698ae2babee1da207a2571df903ab5cd23ffa21431bb82a0f",
-    "vault-layer.md": "990accf60f36f57d867b6903eba8a1150ad2bcc3bf754d70e136071b98918a05",
-    "vault-layer.vector.json": "6caca4d643fa433279eec4fe3657ca53c06224561403293b014839c09cce24e5",
-    "vault-receipt.schema.json": "ed5807be9414e2dc1a887655dbf6208f4c62d974e4b863f2ed5e42133759b03b",
+    "vault-layer.md": "6b3090d0d2ede7ba82fdb134f11893eb0555c124621ddb7eabd0e24880960e59",
+    "vault-layer.vector.json": "17b4d3450effd2a1d769e5fcd3c5426c093f9c7b60e4920c74959dcaa6c6dae4",
+    "vault-receipt.schema.json": "6edca1d91fe800a14fd5262deaa8f217c3552321243fa3b972be32a4b4d7e662",
     "vault-tier.schema.json": "c4750e863d605aed94e3290d670dc54b1547e971e61f830c015ab6c411736b5d"
   }
 }

@@ -57,6 +57,12 @@ The spool holds a packet until a vault receipt names that same `packet_hash` and
 
 A second handoff for the same packet and frame, with any different field, refuses `AZN-VAULT-HANDOFF-OVERWRITE`. A different trigger is that refusal. The first handoff object stays in place. An identical handoff is a replay and does not replace it.
 
+The receipt stores `ciphertext_sha256`, the SHA-256 of the ciphertext string's UTF-8 bytes. That digest is not the sorted-key canonical hash. Commit refuses `AZN-VAULT-REHOLD` when the digest is not the handoff ciphertext. Release refuses the same code when the held ciphertext digest is not the receipt digest, and it leaves the packet in place. A hold after a receipt already exists for those hashes refuses `AZN-VAULT-REHOLD` and does not store the new ciphertext. The old receipt cannot delete a later packet.
+
+The first receipt can be minted by a caller who passes the scope gate, the key-path hook, and the ACL write for that receipt's tier. Oracle or Guards are required when the write is band 200 or the tier is `historical_master`. They are not required for a lower band on `first_layer` or `midterm`. The mint is self-attested. It does not prove the Lumen digests.
+
+Promotion re-issues a stored receipt. The receipt `tier` becomes the current tier and `binding` is recomputed. The handoff record stays the admission record at `first_layer`. Release uses the current spool tier for the ACL write, not a fixed `first_layer`.
+
 ## ACL and doors
 
 Vault reads and writes carry a Lumen ACL band from 1 through 200. `MASTER` is band 200. A write at band 200, and any write into `historical_master`, is Oracle or Guards only. A band outside 1 through 200 refuses `AZN-VAULT-ACL-BAND`. A master-tier write by any other role, or a master-tier write that is not on band 200, refuses `AZN-VAULT-ACL-MASTER-ROLE`. A read at band 200 is not a master write.
@@ -109,6 +115,7 @@ Nothing in quarantine is durable beyond the operator's local quarantine path. `d
 | `AZN-VAULT-RECEIPT-UNBOUND` | Receipt or promotion has no matching handoff. |
 | `AZN-VAULT-RECEIPT-BIND` | Receipt `ack_hashes` are not the handoff `ack_hashes`. |
 | `AZN-VAULT-RECEIPT-OVERWRITE` | A second receipt differs, including a Lumen digest swap. |
+| `AZN-VAULT-REHOLD` | A hold while a receipt already names those hashes, a receipt digest that is not the handoff ciphertext, or a release whose held ciphertext digest is not the receipt digest. The packet is not stored or not deleted. |
 | `AZN-VAULT-LINKAGE` | Linkage is not `hash-linked, unsigned`, `self_attested` is not true, `attestation` is not `self`, a `sig` is present, or the receipt version or author is wrong. |
 | `AZN-VAULT-STATUS` | Status is not `NOT-READY`. |
 | `AZN-VAULT-DECRYPT-CLAIM` | `decryption_complete` is not false. |

@@ -12,6 +12,7 @@
     "frame_hash",
     "ack_hashes",
     "tier",
+    "ciphertext_sha256",
     "hashes",
     "linkage",
     "self_attested",
@@ -34,6 +35,7 @@
       "items": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
     },
     "tier": { "enum": ["first_layer", "midterm", "historical_master"] },
+    "ciphertext_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "hashes": {
       "type": "array",
       "minItems": 5,

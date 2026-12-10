@@ -275,13 +275,15 @@ function sameValue(left, right) {
   }
 }
 
+function ciphertextDigest(ciphertext) {
+  return sha256Hex(Buffer.from(ciphertext, "utf8"));
+}
+
 export function holdPacket(spool, packet, options = {}) {
   const gate = needGate(options);
   if (!gate.ok) return gate;
   const key = needKey(options);
   if (!key.ok) return key;
-  const access = needAccess(options, "first_layer");
-  if (!access.ok) return access;
   const snap = snapshotData(packet);
   if (!snap.ok) return snap;
   const body = snap.value;
@@ -290,6 +292,10 @@ export function holdPacket(spool, packet, options = {}) {
   const cipher = storeCipher(body);
   if (!cipher.ok) return cipher;
   const id = idOf(body.packet_hash, body.frame_hash);
+  const tier = spool.tiers[id] || "first_layer";
+  const access = needAccess(options, tier);
+  if (!access.ok) return access;
+  if (Object.hasOwn(spool.receipts, id)) return refuse("AZN-VAULT-REHOLD");
   if (Object.hasOwn(spool.packets, id)) return refuse("AZN-VAULT-SPOOL-DUP");
   spool.packets[id] = {
     packet_hash: body.packet_hash,
@@ -337,8 +343,9 @@ export function admitHandoff(spool, input, options = {}) {
   return pass({ handoff, deleted: false, still_held: Object.hasOwn(spool.packets, id) });
 }
 
-export function assembleReceipt({ packet_hash, frame_hash, ack_hashes, tier, custodial_hex, quarantine_hex }) {
+export function assembleReceipt({ packet_hash, frame_hash, ack_hashes, tier, custodial_hex, quarantine_hex, ciphertext }) {
   if (!TIERS.includes(tier)) return refuse("AZN-VAULT-TIER-ORDER");
+  if (typeof ciphertext !== "string" || ciphertext.length === 0) return refuse("AZN-VAULT-CIPHERTEXT-ABSENT");
   const hashes = hashesOk(packet_hash, frame_hash, ack_hashes);
   if (!hashes.ok) return hashes;
   const labeled = [
@@ -360,6 +367,7 @@ export function assembleReceipt({ packet_hash, frame_hash, ack_hashes, tier, cus
     frame_hash,
     ack_hashes: ack_hashes.slice(),
     tier,
+    ciphertext_sha256: ciphertextDigest(ciphertext),
     hashes: labeled,
     linkage: LINKAGE,
     self_attested: true,
@@ -386,6 +394,7 @@ function receiptFields(body) {
   if (body.quarantine_durable !== false) return refuse("AZN-VAULT-QUARANTINE-NOT-DURABLE");
   if (body.rehash !== false) return refuse("AZN-VAULT-HASH-RULE-CROSS");
   if (!TIERS.includes(body.tier)) return refuse("AZN-VAULT-TIER-ORDER");
+  if (!hexOf(body.ciphertext_sha256, 64)) return refuse("AZN-VAULT-HASH");
   const hashes = hashesOk(body.packet_hash, body.frame_hash, body.ack_hashes);
   if (!hashes.ok) return hashes;
   if (!Array.isArray(body.hashes) || body.hashes.length !== 5) return refuse("AZN-VAULT-HASH-RULE-CROSS");
@@ -430,6 +439,7 @@ export function commitReceipt(spool, receipt, options = {}) {
   const handoff = spool.handoffs[id];
   if (!handoff) return refuse("AZN-VAULT-RECEIPT-UNBOUND");
   if (handoff.ciphertext === undefined) return refuse("AZN-VAULT-CIPHERTEXT-ABSENT");
+  if (body.ciphertext_sha256 !== ciphertextDigest(handoff.ciphertext)) return refuse("AZN-VAULT-REHOLD");
   if (!sameValue(body.ack_hashes, handoff.ack_hashes)) return refuse("AZN-VAULT-RECEIPT-BIND");
   if (body.tier !== spool.tiers[id]) return refuse("AZN-VAULT-TIER-ORDER");
   if (Object.hasOwn(spool.receipts, id)) {
@@ -452,8 +462,6 @@ export function releaseSpool(spool, query, options = {}) {
   if (!gate.ok) return gate;
   const key = needKey(options);
   if (!key.ok) return key;
-  const access = needAccess(options, "first_layer");
-  if (!access.ok) return access;
   const snap = snapshotData(query);
   if (!snap.ok) return snap;
   const body = snap.value;
@@ -461,9 +469,17 @@ export function releaseSpool(spool, query, options = {}) {
   if (!hashes.ok) return hashes;
   const id = idOf(body.packet_hash, body.frame_hash);
   if (!Object.hasOwn(spool.packets, id)) return refuse("AZN-VAULT-SPOOL-MISS");
+  const tier = spool.tiers[id] || "first_layer";
+  const access = needAccess(options, tier);
+  if (!access.ok) return access;
   const receipt = spool.receipts[id];
   if (!receipt || receipt.packet_hash !== body.packet_hash || receipt.frame_hash !== body.frame_hash) {
     const denied = refuse("AZN-VAULT-DELETE-BEFORE-RECEIPT");
+    denied.ordering_guard = true;
+    return denied;
+  }
+  if (receipt.ciphertext_sha256 !== ciphertextDigest(spool.packets[id].ciphertext)) {
+    const denied = refuse("AZN-VAULT-REHOLD");
     denied.ordering_guard = true;
     return denied;
   }
@@ -498,12 +514,21 @@ export function promoteTier(spool, record, options = {}) {
   const access = needAccess(options, to);
   if (!access.ok) return access;
   spool.tiers[id] = to;
+  let receipt_reissued = false;
+  if (spool.receipts[id]) {
+    const next = { ...spool.receipts[id], tier: to };
+    delete next.binding;
+    next.binding = sha256Hex(canonicalBytes(next));
+    spool.receipts[id] = next;
+    receipt_reissued = true;
+  }
   return pass({
     from: current,
     to,
     age_from: "first_admission",
     manual: true,
     scheduler: false,
+    receipt_reissued,
   });
 }
 
