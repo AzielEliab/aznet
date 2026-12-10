@@ -17,3 +17,5 @@ Pinned commits, read on 2026-12-10:
 | azieltether | `69cada3f614801ae317ef930c30d52d0e38c6e8f` |
 
 Gaps at those commits: qnm-node does not send `AZN-SPINE-FRAME-1.0`; azbrowser and azieltether have no spine frame; `docs/CAP7-SHUFFLE-1.0.md` still stamps `resolves_to_hub` true for the real four.
+
+`AZN-VAULT-LAYER-1.0` is a required local marker. It is an interface. Status is NOT-READY. Lumen custodial code is not imported. That gap stays in the pin and is not deleted. `COLD-MULTI-SHELF` still requires at least 3 independent shelves. This contract does not count the vault as a shelf.
