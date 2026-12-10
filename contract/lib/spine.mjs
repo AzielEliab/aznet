@@ -1,0 +1,369 @@
+/**
+ * AZN-SPINE-FRAME-1.0 checker.
+ * Design-source only. Defaults off. Does not open a socket.
+ *
+ * Author: Aziel Eliab
+ * License: Apache-2.0
+ */
+
+import crypto from "node:crypto";
+
+export const WIRE = "AZN-SPINE-FRAME-1.0";
+export const AUTHOR = "Aziel Eliab";
+export const LICENSE = "Apache-2.0";
+export const GENESIS = "0".repeat(64);
+export const ACK_LEVELS = ["received", "verified", "stored"];
+export const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+export const SCOPES = ["read_only", "low_risk_write", "high_risk"];
+
+const PKCS8_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
+const SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
+
+export function canonical(value) {
+  if (value === null) return "null";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") {
+    if (!Number.isInteger(value)) {
+      throw new TypeError("canonical integers only");
+    }
+    return JSON.stringify(value);
+  }
+  if (typeof value === "string") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((item) => canonical(item)).join(",")}]`;
+  if (typeof value === "object") {
+    const keys = Object.keys(value).sort();
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`;
+  }
+  throw new TypeError("cannot canonicalize");
+}
+
+export function canonicalBytes(value) {
+  return Buffer.from(canonical(value), "utf8");
+}
+
+export function sha256Hex(bytes) {
+  return crypto.createHash("sha256").update(bytes).digest("hex");
+}
+
+export function b64urlEncode(bytes) {
+  return Buffer.from(bytes).toString("base64url");
+}
+
+export function b64urlDecode(text) {
+  if (typeof text !== "string" || text.length === 0 || text.includes("=")) return null;
+  if (![...text].every((ch) => /[A-Za-z0-9_-]/.test(ch))) return null;
+  const raw = Buffer.from(text, "base64url");
+  if (b64urlEncode(raw) !== text) return null;
+  return raw;
+}
+
+export function handleFromPublicKey(raw) {
+  if (!Buffer.isBuffer(raw) || raw.length !== 32) {
+    return { ok: false, reason: "public key must be 32 bytes" };
+  }
+  const digest = crypto.createHash("sha256").update(raw).digest();
+  let acc = 0n;
+  let bits = 0;
+  let out = "";
+  for (const byte of digest) {
+    acc = (acc << 8n) | BigInt(byte);
+    bits += 8;
+    while (bits >= 5 && out.length < 11) {
+      bits -= 5;
+      out += CROCKFORD[Number((acc >> BigInt(bits)) & 31n)];
+    }
+    if (out.length === 11) break;
+  }
+  if (out.length !== 11) return { ok: false, reason: "handle derivation was short" };
+  return { ok: true, handle: `#${out}` };
+}
+
+export function keyFromSeed(seed) {
+  if (!Buffer.isBuffer(seed) || seed.length !== 32) {
+    throw new TypeError("Ed25519 seed must be 32 bytes");
+  }
+  const privateKey = crypto.createPrivateKey({
+    key: Buffer.concat([PKCS8_PREFIX, seed]),
+    format: "der",
+    type: "pkcs8",
+  });
+  const raw = Buffer.from(
+    crypto.createPublicKey(privateKey).export({ format: "der", type: "spki" }),
+  ).subarray(SPKI_PREFIX.length);
+  const derived = handleFromPublicKey(raw);
+  if (!derived.ok) throw new TypeError(derived.reason);
+  return { privateKey, raw, publicKey: b64urlEncode(raw), handle: derived.handle };
+}
+
+export function signBytes(privateKey, message) {
+  return crypto.sign(null, message, privateKey).toString("base64url");
+}
+
+export function verifyBytes(rawPublic, message, signature) {
+  try {
+    const key = crypto.createPublicKey({
+      key: Buffer.concat([SPKI_PREFIX, rawPublic]),
+      format: "der",
+      type: "spki",
+    });
+    const sig = b64urlDecode(signature);
+    if (!sig || sig.length !== 64) return false;
+    return crypto.verify(null, message, key, sig);
+  } catch {
+    return false;
+  }
+}
+
+export function unsigned(frame) {
+  const body = {};
+  for (const key of Object.keys(frame)) {
+    if (key !== "sig") body[key] = frame[key];
+  }
+  return body;
+}
+
+export function frameHash(frame) {
+  return sha256Hex(canonicalBytes(unsigned(frame)));
+}
+
+function refused(reason) {
+  return { ok: false, reason, decryption_complete: false };
+}
+
+function hex64(value) {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
+
+const PACKET_FIELDS = ["dst_handle", "kind", "payload_hash", "prev_hash", "public_key", "seq", "src_handle", "v"];
+const ACK_FIELDS = [...PACKET_FIELDS, "ack_level", "packet_id"];
+const RECEIPT_FIELDS = ["handle", "kind", "payload_hash", "prev_hash", "public_key", "receipt_hash", "seq", "v"];
+
+function sameFields(frame, fields) {
+  const keys = Object.keys(unsigned(frame)).sort();
+  const expect = [...fields].sort();
+  return keys.length === expect.length && keys.every((key, index) => key === expect[index]);
+}
+
+function signerHandle(frame) {
+  if (frame.kind === "receipt") return frame.handle;
+  return frame.src_handle;
+}
+
+export function verifyFrame(frame, options = {}) {
+  if (!frame || typeof frame !== "object" || Array.isArray(frame)) {
+    return refused("frame must be an object");
+  }
+  if (frame.v !== WIRE) return refused("unknown wire");
+  if (frame.kind !== "packet" && frame.kind !== "ack" && frame.kind !== "receipt") {
+    return refused("unknown frame kind");
+  }
+  for (const banned of ["payload", "keys", "user_content", "plaintext", "ciphertext"]) {
+    if (Object.hasOwn(frame, banned)) return refused("hashes only");
+  }
+  const fields = frame.kind === "packet" ? PACKET_FIELDS : frame.kind === "ack" ? ACK_FIELDS : RECEIPT_FIELDS;
+  if (typeof frame.sig !== "string" || !sameFields(frame, fields)) {
+    return refused("frame fields refused");
+  }
+  if (!Number.isInteger(frame.seq) || frame.seq < 1) return refused("sequence must start at 1");
+  if (!hex64(frame.prev_hash) || !hex64(frame.payload_hash)) return refused("hash must be 64 lowercase hex");
+  if (frame.kind === "receipt" && !hex64(frame.receipt_hash)) return refused("receipt_hash must be 64 lowercase hex");
+  if (frame.kind === "ack") {
+    if (!hex64(frame.packet_id)) return refused("packet_id must be 64 lowercase hex");
+    if (!ACK_LEVELS.includes(frame.ack_level)) return refused("ack level refused");
+  }
+  const raw = b64urlDecode(frame.public_key);
+  if (!raw || raw.length !== 32) return refused("public key must be 32 bytes");
+  const derived = handleFromPublicKey(raw);
+  if (!derived.ok || derived.handle !== signerHandle(frame)) {
+    return refused("handle does not match the public key");
+  }
+  if (frame.kind !== "receipt" && frame.src_handle === frame.dst_handle) {
+    return refused("source and destination are the same handle");
+  }
+  const message = canonicalBytes(unsigned(frame));
+  if (!verifyBytes(raw, message, frame.sig)) return refused("signature does not verify");
+  if (options.payload !== undefined) {
+    const digest = sha256Hex(options.payload);
+    if (digest !== frame.payload_hash) return refused("payload does not match payload_hash");
+  }
+  return {
+    ok: true,
+    reason: "",
+    frame_hash: sha256Hex(message),
+    decryption_complete: false,
+  };
+}
+
+export function emptyChain() {
+  return { packets: {}, acks: {}, receipts: {} };
+}
+
+export function gateMutation({ scope, confirm, costIncurring = false }) {
+  if (costIncurring === true) return refused("COST-HELD");
+  if (!SCOPES.includes(scope) || scope === "read_only") return refused("TOOL-OUT-OF-SCOPE");
+  if (confirm !== true) return refused("CONFIRM-REQUIRED");
+  return { ok: true, reason: "", decryption_complete: false };
+}
+
+function snapshot(chain) {
+  return JSON.stringify(chain);
+}
+
+export function acceptFrame(chain, frame, options = {}) {
+  const before = snapshot(chain);
+  const gate = gateMutation(options);
+  if (!gate.ok) return gate;
+  const checked = verifyFrame(frame, options);
+  if (!checked.ok) return checked;
+  const handle = signerHandle(frame);
+  if (frame.kind === "packet") {
+    const tip = chain.packets[handle];
+    const refusal = linkRefusal(tip, frame.seq, frame.prev_hash);
+    if (refusal) return refusal;
+    chain.packets[handle] = { seq: frame.seq, hash: checked.frame_hash };
+  } else if (frame.kind === "receipt") {
+    const tip = chain.receipts[handle];
+    const refusal = linkRefusal(tip, frame.seq, frame.prev_hash);
+    if (refusal) return refusal;
+    chain.receipts[handle] = { seq: frame.seq, hash: checked.frame_hash };
+  } else {
+    const tip = chain.acks[frame.packet_id];
+    const seen = tip ? tip.levels : [];
+    if (tip && frame.seq === tip.seq) return refused("sequence replay");
+    if (seen.length >= ACK_LEVELS.length || ACK_LEVELS[seen.length] !== frame.ack_level) {
+      return refused("ack level out of order");
+    }
+    const prev = seen.length === 0 ? GENESIS : tip.hash;
+    if (frame.seq !== seen.length + 1 || frame.prev_hash !== prev) {
+      return refused("prev_hash does not match the previous frame");
+    }
+    chain.acks[frame.packet_id] = {
+      levels: [...seen, frame.ack_level],
+      hash: checked.frame_hash,
+      seq: frame.seq,
+    };
+  }
+  if (snapshot(chain) === before) return refused("sequence replay");
+  return { ok: true, reason: "", frame_hash: checked.frame_hash, decryption_complete: false };
+}
+
+function linkRefusal(tip, seq, prev) {
+  if (!tip) {
+    if (seq !== 1 || prev !== GENESIS) return refused("prev_hash does not match the previous frame");
+    return null;
+  }
+  if (seq === tip.seq) return refused("sequence replay");
+  if (seq !== tip.seq + 1 || prev !== tip.hash) return refused("prev_hash does not match the previous frame");
+  return null;
+}
+
+const CAP7_REAL = ["azgrid", "azcloak", "azvault", "azshift"];
+const CAP7_DECOY = ["azbooth", "azflag", "azstandby"];
+const CAP7_ORDER = ["azgrid", "azbooth", "azcloak", "azvault", "azshift", "azflag", "azstandby"];
+const PUBLIC_GATEWAYS = ["azgrid", "azbooth"];
+
+export function checkCap7(table) {
+  if (!table || table.cap7_is_icann !== false) return refused("cap7_is_icann must be false");
+  if (table.public_icann !== false || table.public_egress !== false) {
+    return refused("public icann and egress stay false");
+  }
+  const rows = Array.isArray(table.entries) ? table.entries : [];
+  if (rows.length !== 7) return refused("exactly 7 names");
+  const labels = rows.map((row) => row.label);
+  if (labels.join(",") !== CAP7_ORDER.join(",")) return refused("cap-7 order refused");
+  const real = rows.filter((row) => row.kind === "real").map((row) => row.label);
+  const decoy = rows.filter((row) => row.kind === "decoy").map((row) => row.label);
+  if (real.join(",") !== CAP7_REAL.join(",")) return refused("exactly 4 real names");
+  if (decoy.join(",") !== CAP7_DECOY.join(",")) return refused("exactly 3 decoy names");
+  const gateways = rows.filter((row) => row.access === "public_gateway").map((row) => row.label);
+  if (gateways.join(",") !== PUBLIC_GATEWAYS.join(",")) return refused("exactly 2 public gateways");
+  for (const row of rows) {
+    if (row.resolves_to_hub !== false) return refused("resolves_to_hub must be false");
+    if (row.public_icann !== false || row.public_egress !== false) {
+      return refused("public icann and egress stay false");
+    }
+    const paired = !PUBLIC_GATEWAYS.includes(row.label);
+    if (paired && row.access !== "pairing_and_azbrowser_flag") {
+      return refused("paired names need the azbrowser flag");
+    }
+  }
+  const slots = table.per_node_aziel_slots;
+  if (!slots || slots.replaces_decoys !== false) return refused("slots must not replace decoys");
+  if ((slots.reserved || []).join(",") !== "ae,corpus,godlock,hdj") return refused("4 reserved slots");
+  if (slots.user_claimable !== 3) return refused("3 user-claimable slots");
+  return { ok: true, reason: "", decryption_complete: false };
+}
+
+const CAP7_LABELS = new Set(CAP7_ORDER);
+
+export function resolveL0({ sidenetAvailable, query }) {
+  const label = String(query || "").trim().toLowerCase().replace(/\.aziel$/, "").replace(/\.az$/, "");
+  if (CAP7_LABELS.has(label)) {
+    return {
+      ok: true,
+      order: "cap7",
+      path: "cap7",
+      used_fallback: false,
+      resolves_to_hub: false,
+      reason: "cap-7 names do not fall back to hub sites",
+      decryption_complete: false,
+    };
+  }
+  if (sidenetAvailable === true) {
+    return {
+      ok: true,
+      order: 1,
+      path: "aznet-sidenet",
+      used_fallback: false,
+      resolves_to_hub: false,
+      reason: "",
+      decryption_complete: false,
+    };
+  }
+  return {
+    ok: true,
+    order: 2,
+    path: "hub-sites-fraggate",
+    used_fallback: true,
+    resolves_to_hub: false,
+    reason: "sidenet down or not up yet",
+    decryption_complete: false,
+  };
+}
+
+const BEARERS = ["lan", "wifi", "bluetooth", "rf", "photon", "am", "fm", "xm", "satellite"];
+
+export function checkManifest(manifest) {
+  if (!manifest || manifest.v !== "AZN-NODE-MANIFEST-1.0") return refused("unknown manifest");
+  if (manifest.author !== AUTHOR) return refused("author refused");
+  if (manifest.relay_opt_in !== false) return refused("relay opt-in defaults off");
+  if (manifest.decryption_complete !== false) return refused("decryption_complete stays false");
+  if (manifest.dns !== false || manifest.registers_tld !== false) return refused("no dns");
+  if (manifest.cap7_is_icann !== false || manifest.public_icann !== false || manifest.public_egress !== false) {
+    return refused("public icann and egress stay false");
+  }
+  if (manifest.nat_hole_punch !== false) return refused("nat hole punch stays off");
+  if (manifest.paid_satellite !== "HELD" || manifest.satellite_spend !== false) {
+    return refused("paid satellite stays HELD");
+  }
+  if (!Array.isArray(manifest.bootstrap_addresses) || manifest.bootstrap_addresses.length !== 1) {
+    return refused("one bootstrap address is needed");
+  }
+  if (manifest.nat_peers_fall_back_to_relays !== true) {
+    return refused("nat peers fall back to relays");
+  }
+  const bearers = manifest.bearers || {};
+  if (Object.keys(bearers).sort().join(",") !== [...BEARERS].sort().join(",")) {
+    return refused("bearer list refused");
+  }
+  for (const name of BEARERS) {
+    if (bearers[name] !== false) return refused("bearers default off");
+  }
+  const raw = b64urlDecode(manifest.public_key);
+  if (!raw) return refused("public key must be 32 bytes");
+  const derived = handleFromPublicKey(raw);
+  if (!derived.ok || derived.handle !== manifest.handle) {
+    return refused("handle does not match the public key");
+  }
+  return { ok: true, reason: "", handle: derived.handle, decryption_complete: false };
+}
