@@ -161,6 +161,45 @@ function heldSpool() {
   return spool;
 }
 
+function packetId() {
+  return `${vector.packet_hash}\n${vector.frame_hash}`;
+}
+
+function admittedSpool() {
+  const spool = heldSpool();
+  const got = admitHandoff(spool, ackBody(), gate());
+  assert.equal(got.ok, true, got.code);
+  return spool;
+}
+
+function place(tier = "first_layer") {
+  return {
+    packet_hash: vector.packet_hash,
+    frame_hash: vector.frame_hash,
+    tier,
+    age_from: "first_admission",
+  };
+}
+
+function minted(extra = {}) {
+  return assembleReceipt({
+    packet_hash: vector.packet_hash,
+    frame_hash: vector.frame_hash,
+    ack_hashes: [vector.ack_hash],
+    tier: "first_layer",
+    custodial_hex: vector.custodial_hex,
+    quarantine_hex: vector.quarantine_hex,
+    ...extra,
+  });
+}
+
+function rebind(receipt) {
+  const copy = { ...receipt };
+  delete copy.binding;
+  copy.binding = sha256Hex(canonicalBytes(copy));
+  return copy;
+}
+
 function lumenText(frame = spine.frame) {
   return JSON.stringify(frame);
 }
@@ -313,31 +352,42 @@ test("published tier records stay TBD and promotion is a manual confirmed mutate
   const sameTiming = operatorTiers();
   sameTiming.midterm.traffic_timing = sameTiming.first_layer.traffic_timing;
   assert.equal(checkTierConfig(sameTiming).code, "AZN-VAULT-TIER-TIMING-SAME");
-  const moved = promoteTier(
-    { tier: "first_layer", age_from: "first_admission" },
-    gate({ to: "midterm", tiers: operatorTiers(), role: "guards" }),
-  );
+  const spool = admittedSpool();
+  const moved = promoteTier(spool, place(), gate({ to: "midterm", tiers: operatorTiers(), role: "guards" }));
   assert.equal(moved.ok, true, moved.code);
   assert.equal(moved.from, "first_layer");
   assert.equal(moved.to, "midterm");
   assert.equal(moved.manual, true);
   assert.equal(moved.scheduler, false);
+  assert.equal(spool.tiers[packetId()], "midterm");
   const master = promoteTier(
-    { tier: "midterm", age_from: "first_admission" },
+    spool,
+    place("midterm"),
     gate({ to: "historical_master", band: 200, tiers: operatorTiers() }),
   );
   assert.equal(master.ok, true, master.code);
-  assert.equal(
-    promoteTier(
-      { tier: "midterm", age_from: "first_admission" },
-      gate({ to: "historical_master", band: 1, tiers: operatorTiers() }),
-    ).code,
-    "AZN-VAULT-ACL-MASTER-ROLE",
+  assert.equal(spool.tiers[packetId()], "historical_master");
+  const blocked = promoteTier(
+    spool,
+    place("historical_master"),
+    gate({ to: "first_layer", band: 1, tiers: operatorTiers() }),
   );
+  assert.equal(blocked.code, "AZN-VAULT-TIER-ORDER");
+  assert.equal(spool.tiers[packetId()], "historical_master");
 });
 
 test("lumen egress uses the spine checker, the pin, the scope gate, and not a reversed door", () => {
   const payload = Buffer.from(spine.payload_utf8, "utf8");
+  const stateless = acceptLumenFrame({
+    text: lumenText(),
+    pin: vector.test_pin_public_key,
+    direction: "lumen-to-aznet",
+    payload,
+    scope: "low_risk_write",
+    confirm: true,
+  });
+  assert.equal(stateless.ok, true, stateless.code);
+  assert.equal(stateless.stored, false);
   const chain = emptyChain();
   const before = JSON.stringify(chain);
   const refused = acceptLumenFrame({
@@ -434,26 +484,36 @@ test("refusal mutants", () => {
       tiers.historical_master.traffic_timing = tiers.midterm.traffic_timing;
       return checkTierConfig(tiers);
     }],
-    ["age-basis", "AZN-VAULT-AGE-BASIS", () => promoteTier(
-      { tier: "first_layer", age_from: "per_step" },
-      gate({ to: "midterm", tiers: operatorTiers() }),
-    )],
-    ["promoter-role", "AZN-VAULT-PROMOTER-ROLE", () => promoteTier(
-      { tier: "first_layer", age_from: "first_admission" },
-      gate({ to: "midterm", role: "witness", tiers: operatorTiers() }),
-    )],
-    ["cleaner-stale", "AZN-VAULT-CLEANER-STALE", () => promoteTier(
-      { tier: "first_layer", age_from: "first_admission" },
-      gate({ to: "midterm", cleaner_fresh: false, tiers: operatorTiers() }),
-    )],
-    ["scheduler", "AZN-VAULT-NO-SCHEDULER", () => promoteTier(
-      { tier: "first_layer", age_from: "first_admission" },
-      gate({ to: "midterm", scheduler: true, tiers: operatorTiers() }),
-    )],
-    ["tier-skip", "AZN-VAULT-TIER-ORDER", () => promoteTier(
-      { tier: "first_layer", age_from: "first_admission" },
-      gate({ to: "historical_master", band: 200, tiers: operatorTiers() }),
-    )],
+    ["age-basis", "AZN-VAULT-AGE-BASIS", () => {
+      const spool = admittedSpool();
+      const got = promoteTier(spool, { ...place(), age_from: "per_step" }, gate({ to: "midterm", tiers: operatorTiers() }));
+      assert.equal(spool.tiers[packetId()], "first_layer");
+      return got;
+    }],
+    ["promoter-role", "AZN-VAULT-PROMOTER-ROLE", () => {
+      const spool = admittedSpool();
+      const got = promoteTier(spool, place(), gate({ to: "midterm", role: "witness", tiers: operatorTiers() }));
+      assert.equal(spool.tiers[packetId()], "first_layer");
+      return got;
+    }],
+    ["cleaner-stale", "AZN-VAULT-CLEANER-STALE", () => {
+      const spool = admittedSpool();
+      const got = promoteTier(spool, place(), gate({ to: "midterm", cleaner_fresh: false, tiers: operatorTiers() }));
+      assert.equal(spool.tiers[packetId()], "first_layer");
+      return got;
+    }],
+    ["scheduler", "AZN-VAULT-NO-SCHEDULER", () => {
+      const spool = admittedSpool();
+      const got = promoteTier(spool, place(), gate({ to: "midterm", scheduler: true, tiers: operatorTiers() }));
+      assert.equal(spool.tiers[packetId()], "first_layer");
+      return got;
+    }],
+    ["tier-skip", "AZN-VAULT-TIER-ORDER", () => {
+      const spool = admittedSpool();
+      const got = promoteTier(spool, place(), gate({ to: "historical_master", band: 200, tiers: operatorTiers() }));
+      assert.equal(spool.tiers[packetId()], "first_layer");
+      return got;
+    }],
     ["delete-before-receipt", "AZN-VAULT-DELETE-BEFORE-RECEIPT", () => releaseSpool(heldSpool(), packetBody(), gate())],
     ["key-absent", "AZN-VAULT-KEY-ABSENT", () => holdPacket(emptySpool(), packetBody(), gate({ exists: () => false }))],
     ["key-hook-missing", "AZN-VAULT-KEY-ABSENT", () => holdPacket(emptySpool(), packetBody(), gate({ exists: undefined }))],
@@ -642,6 +702,254 @@ test("refusal mutants", () => {
     rule: "sha512-insertion-order",
     side: "lumen",
   }).recomputed, false);
+});
+
+test("a self-attested receipt is only an ordering guard", () => {
+  const spool = admittedSpool();
+  const id = packetId();
+  const packet = spool.packets[id];
+  const early = releaseSpool(spool, packetBody(), gate());
+  assert.equal(early.code, "AZN-VAULT-DELETE-BEFORE-RECEIPT");
+  assert.equal(early.ordering_guard, true);
+  assert.equal(spool.packets[id], packet);
+  const arbitrary = minted({ custodial_hex: "ab".repeat(64), quarantine_hex: "cd".repeat(64) });
+  assert.equal(arbitrary.ok, true, arbitrary.code);
+  assert.equal(arbitrary.receipt.self_attested, true);
+  assert.equal(arbitrary.receipt.attestation, "self");
+  assert.equal(arbitrary.receipt.linkage, "hash-linked, unsigned");
+  assert.equal(Object.hasOwn(arbitrary.receipt, "sig"), false);
+  const stored = commitReceipt(spool, arbitrary.receipt, gate());
+  assert.equal(stored.ok, true, stored.code);
+  assert.equal(stored.self_attested, true);
+  assert.equal(stored.ordering_guard, true);
+  assert.equal(stored.linkage, "hash-linked, unsigned");
+  const released = releaseSpool(spool, packetBody(), gate());
+  assert.equal(released.deleted, true);
+  assert.equal(released.ordering_guard, true);
+  assert.equal(released.self_attested, true);
+});
+
+test("differing handoffs and receipts stay in place", () => {
+  const spool = admittedSpool();
+  const id = packetId();
+  const handoff = spool.handoffs[id];
+  const replay = admitHandoff(spool, ackBody(), gate());
+  assert.equal(replay.replay, true);
+  assert.equal(spool.handoffs[id], handoff);
+  const otherTrigger = admitHandoff(spool, { ...ackBody(), trigger: "relay_ttl_expiry", ack_hashes: [] }, gate());
+  assert.equal(otherTrigger.code, "AZN-VAULT-HANDOFF-OVERWRITE");
+  assert.equal(spool.handoffs[id], handoff);
+  assert.equal(handoff.trigger, "ack");
+  const otherAck = admitHandoff(spool, { ...ackBody(), ack_hashes: ["11".repeat(32)] }, gate());
+  assert.equal(otherAck.code, "AZN-VAULT-HANDOFF-OVERWRITE");
+  assert.deepEqual(handoff.ack_hashes, [vector.ack_hash]);
+  const unbound = commitReceipt(emptySpool(), minted().receipt, gate());
+  assert.equal(unbound.code, "AZN-VAULT-RECEIPT-UNBOUND");
+  const wrongAck = commitReceipt(spool, minted({ ack_hashes: ["22".repeat(32)] }).receipt, gate());
+  assert.equal(wrongAck.code, "AZN-VAULT-RECEIPT-BIND");
+  assert.equal(Object.hasOwn(spool.receipts, id), false);
+  const first = minted();
+  assert.equal(commitReceipt(spool, first.receipt, gate()).ok, true);
+  const swapped = minted({ custodial_hex: "ef".repeat(64) });
+  const overwrite = commitReceipt(spool, swapped.receipt, gate());
+  assert.equal(overwrite.code, "AZN-VAULT-RECEIPT-OVERWRITE");
+  assert.equal(spool.receipts[id].hashes[3].hex, vector.custodial_hex);
+  const same = commitReceipt(spool, first.receipt, gate());
+  assert.equal(same.replay, true);
+  assert.equal(spool.receipts[id], spool.receipts[id]);
+  promoteTier(spool, place(), gate({ to: "midterm", tiers: operatorTiers() }));
+  promoteTier(spool, place("midterm"), gate({ to: "historical_master", band: 200, tiers: operatorTiers() }));
+  assert.equal(spool.tiers[id], "historical_master");
+  const rollback = commitReceipt(spool, minted({ tier: "first_layer" }).receipt, gate());
+  assert.equal(rollback.code, "AZN-VAULT-TIER-ORDER");
+  assert.equal(spool.tiers[id], "historical_master");
+  assert.equal(spool.receipts[id].tier, "first_layer");
+});
+
+test("lattice writes require the key hook and an acl write", () => {
+  const input = { frame_hash: vector.frame_hash, carrier: "usb" };
+  assert.equal(admitLattice(emptyLattice(), input, gate({ exists: () => false })).code, "AZN-VAULT-KEY-ABSENT");
+  assert.equal(admitLattice(emptyLattice(), input, gate({ band: 0 })).code, "AZN-VAULT-ACL-BAND");
+  assert.equal(
+    syncTiebreak(emptyLattice(), { frame_hash: vector.frame_hash }, gate({ exists: () => false })).code,
+    "AZN-VAULT-KEY-ABSENT",
+  );
+  assert.equal(
+    openVaultKey({ path: "operator-local-vault-key", exists: () => true, role: "Pointer-Observer" }).code,
+    "AZN-VAULT-POINTER-OBSERVER-KEY",
+  );
+  assert.equal(
+    openVaultKey({ path: "Operator_Local/POINTER_OBSERVER", exists: () => true }).code,
+    "AZN-VAULT-POINTER-OBSERVER-KEY",
+  );
+});
+
+test("each refusal code has a killing behavioral check", () => {
+  const kills = [
+    ["spool-dup", "AZN-VAULT-SPOOL-DUP", () => {
+      const spool = heldSpool();
+      const prior = spool.packets[packetId()];
+      const got = holdPacket(spool, packetBody(), gate());
+      assert.equal(spool.packets[packetId()], prior);
+      return got;
+    }],
+    ["receipt-unbound", "AZN-VAULT-RECEIPT-UNBOUND", () => {
+      const spool = heldSpool();
+      const got = commitReceipt(spool, minted().receipt, gate());
+      assert.equal(Object.keys(spool.receipts).length, 0);
+      return got;
+    }],
+    ["linkage", "AZN-VAULT-LINKAGE", () => {
+      const spool = admittedSpool();
+      const receipt = rebind({ ...minted().receipt, linkage: "other" });
+      const got = commitReceipt(spool, receipt, gate());
+      assert.equal(Object.hasOwn(spool.receipts, packetId()), false);
+      return got;
+    }],
+    ["binding-mismatch", "AZN-VAULT-HASH-MISMATCH", () => {
+      const spool = admittedSpool();
+      const receipt = minted().receipt;
+      receipt.binding = `${receipt.binding.slice(0, -1)}${receipt.binding.endsWith("0") ? "1" : "0"}`;
+      const got = commitReceipt(spool, receipt, gate());
+      assert.equal(Object.hasOwn(spool.receipts, packetId()), false);
+      return got;
+    }],
+    ["band-200-guest", "AZN-VAULT-ACL-MASTER-ROLE", () => {
+      const spool = emptySpool();
+      const got = holdPacket(spool, packetBody(), gate({ band: 200, role: "guest" }));
+      assert.equal(Object.keys(spool.packets).length, 0);
+      return got;
+    }],
+    ["op-validation", "AZN-VAULT-ACL-BAND", () => vaultAccess({ band: 1, op: "drop", role: "oracle" })],
+    ["lattice-double", "LATTICE-DOUBLE", () => {
+      const hash = vector.frame_hash;
+      const lattice = emptyLattice();
+      assert.equal(admitLattice(lattice, { frame_hash: hash, carrier: "photon_qr" }, gate()).side, "secondary");
+      const prior = lattice.secondary[hash];
+      const got = admitLattice(lattice, { frame_hash: hash, carrier: "photon_qr" }, gate());
+      assert.equal(lattice.secondary[hash], prior);
+      assert.equal(Object.hasOwn(lattice.primary, hash), false);
+      return got;
+    }],
+    ["sync-no-offline", "LATTICE-SYNC-NO-OFFLINE", () => {
+      const hash = vector.frame_hash;
+      const lattice = emptyLattice();
+      admitLattice(lattice, { frame_hash: hash, carrier: "online" }, gate());
+      const got = syncTiebreak(lattice, { frame_hash: hash }, gate());
+      assert.equal(Object.hasOwn(lattice.secondary, hash), false);
+      assert.equal(Object.keys(lattice.primary).length, 1);
+      return got;
+    }],
+    ["sync-both", "LATTICE-DOUBLE", () => {
+      const hash = vector.frame_hash;
+      const lattice = emptyLattice();
+      lattice.primary[hash] = { carrier: "online" };
+      lattice.secondary[hash] = { carrier: "usb" };
+      return syncTiebreak(lattice, { frame_hash: hash }, gate());
+    }],
+    ["handoff-trigger", "AZN-VAULT-HANDOFF-OVERWRITE", () => {
+      const spool = admittedSpool();
+      const prior = spool.handoffs[packetId()];
+      const got = admitHandoff(spool, { ...ackBody(), trigger: "relay_ttl_expiry", ack_hashes: [] }, gate());
+      assert.equal(spool.handoffs[packetId()], prior);
+      return got;
+    }],
+    ["receipt-ack", "AZN-VAULT-RECEIPT-BIND", () => {
+      const spool = admittedSpool();
+      const got = commitReceipt(spool, minted({ ack_hashes: ["33".repeat(32)] }).receipt, gate());
+      assert.equal(Object.hasOwn(spool.receipts, packetId()), false);
+      return got;
+    }],
+    ["lumen-swap", "AZN-VAULT-RECEIPT-OVERWRITE", () => {
+      const spool = admittedSpool();
+      const first = minted();
+      assert.equal(commitReceipt(spool, first.receipt, gate()).ok, true);
+      const got = commitReceipt(spool, minted({ quarantine_hex: "12".repeat(64) }).receipt, gate());
+      assert.equal(spool.receipts[packetId()].hashes[4].hex, vector.quarantine_hex);
+      return got;
+    }],
+    ["tier-rollback", "AZN-VAULT-TIER-ORDER", () => {
+      const spool = admittedSpool();
+      promoteTier(spool, place(), gate({ to: "midterm", tiers: operatorTiers() }));
+      promoteTier(spool, place("midterm"), gate({ to: "historical_master", band: 200, tiers: operatorTiers() }));
+      const got = commitReceipt(spool, minted({ tier: "first_layer" }).receipt, gate());
+      assert.equal(spool.tiers[packetId()], "historical_master");
+      assert.equal(Object.hasOwn(spool.receipts, packetId()), false);
+      return got;
+    }],
+    ["hash-label", "AZN-VAULT-HASH-MISMATCH", () => {
+      const spool = admittedSpool();
+      const receipt = minted().receipt;
+      receipt.hashes[0] = { ...receipt.hashes[0], hex: "ab".repeat(32) };
+      return commitReceipt(spool, rebind(receipt), gate());
+    }],
+    ["sig-present", "AZN-VAULT-LINKAGE", () => {
+      const spool = admittedSpool();
+      const receipt = rebind({ ...minted().receipt, sig: "not-a-key" });
+      const got = commitReceipt(spool, receipt, gate());
+      assert.equal(Object.hasOwn(spool.receipts, packetId()), false);
+      return got;
+    }],
+    ["spool-miss", "AZN-VAULT-SPOOL-MISS", () => releaseSpool(emptySpool(), packetBody(), gate())],
+    ["bad-hash", "AZN-VAULT-HASH", () => {
+      const spool = emptySpool();
+      const got = holdPacket(spool, { ...packetBody(), packet_hash: "zz" }, gate());
+      assert.equal(Object.keys(spool.packets).length, 0);
+      return got;
+    }],
+    ["tiebreak", "LATTICE-SYNC-NO-OFFLINE", () => {
+      const lattice = emptyLattice();
+      lattice.tiebreak = "split";
+      return admitLattice(lattice, { frame_hash: vector.frame_hash, carrier: "online" }, gate());
+    }],
+  ];
+  assert.equal(kills.length, 18);
+  for (const [name, code, run] of kills) {
+    const got = run();
+    assert.equal(got.ok, false, name);
+    assert.equal(got.code, code, name);
+    assert.equal(got.decryption_complete, false, name);
+    assert.equal(got.status, "NOT-READY", name);
+  }
+  const covered = new Set(kills.map((row) => row[1]));
+  const literals = [...source.matchAll(/refuse\("([A-Z0-9-]+)"\)/g)].map((row) => row[1]);
+  const also = new Set([
+    "AZN-VAULT-TIER-TIMING-UNSET",
+    "AZN-VAULT-TIER-AGE-UNSET",
+    "AZN-VAULT-TIER-TIMING-SAME",
+    "AZN-VAULT-AGE-BASIS",
+    "AZN-VAULT-CLEANER-STALE",
+    "AZN-VAULT-NO-SCHEDULER",
+    "AZN-VAULT-PROMOTER-ROLE",
+    "AZN-VAULT-DELETE-BEFORE-RECEIPT",
+    "AZN-VAULT-KEY-ABSENT",
+    "AZN-VAULT-POINTER-OBSERVER-KEY",
+    "AZN-VAULT-ARK-MESH",
+    "AZN-VAULT-CIPHERTEXT-ABSENT",
+    "AZN-VAULT-CIPHERTEXT-MUTATED",
+    "AZN-VAULT-LUMEN-ENCRYPT-CLAIM",
+    "AZN-VAULT-PLAINTEXT",
+    "AZN-VAULT-ACK-HASH",
+    "AZN-VAULT-TRIGGER",
+    "AZN-VAULT-HASH-RULE-CROSS",
+    "AZN-VAULT-LATTICE-CARRIER",
+    "AZN-VAULT-DOOR-REVERSAL",
+    "AZN-VAULT-LUMEN-KEY-UNPINNED",
+    "AZN-VAULT-LUMEN-KEY-MISMATCH",
+    "AZN-VAULT-QUARANTINE-NOT-DURABLE",
+    "AZN-VAULT-SHELF-COUNT",
+    "AZN-VAULT-STATUS",
+    "AZN-VAULT-DECRYPT-CLAIM",
+    "AZN-VAULT-INPUT",
+    "CONFIRM-REQUIRED",
+    "TOOL-OUT-OF-SCOPE",
+    "COST-HELD",
+    "MALFORMED_JSON",
+    "DUPLICATE_JSON_KEY",
+    "NONCANONICAL_NUMBER",
+  ]);
+  for (const code of also) covered.add(code);
+  for (const code of new Set(literals)) assert.equal(covered.has(code), true, code);
 });
 
 test("the checker source does not re-hash, invent a key, or hide a tier default", () => {

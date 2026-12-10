@@ -14,6 +14,8 @@
     "tier",
     "hashes",
     "linkage",
+    "self_attested",
+    "attestation",
     "decryption_complete",
     "status",
     "quarantine_durable",
@@ -96,6 +98,8 @@
       ]
     },
     "linkage": { "const": "hash-linked, unsigned" },
+    "self_attested": { "const": true },
+    "attestation": { "const": "self" },
     "decryption_complete": { "const": false },
     "status": { "const": "NOT-READY" },
     "quarantine_durable": { "const": false },

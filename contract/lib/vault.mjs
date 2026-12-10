@@ -110,6 +110,7 @@ export function emptySpool() {
     packets: Object.create(null),
     handoffs: Object.create(null),
     receipts: Object.create(null),
+    tiers: Object.create(null),
   };
 }
 
@@ -146,8 +147,8 @@ export function tierDocument(id) {
 }
 
 export function openVaultKey({ path, exists, role } = {}) {
-  if (role === "pointer-observer" || role === "pointer_observer") return refuse("AZN-VAULT-POINTER-OBSERVER-KEY");
-  if (typeof path === "string" && path.toLowerCase().includes("pointer-observer")) {
+  if (isPointerObserver(role)) return refuse("AZN-VAULT-POINTER-OBSERVER-KEY");
+  if (typeof path === "string" && path.toLowerCase().replaceAll("_", "-").includes("pointer-observer")) {
     return refuse("AZN-VAULT-POINTER-OBSERVER-KEY");
   }
   if (typeof path !== "string" || path.length === 0) return refuse("AZN-VAULT-KEY-ABSENT");
@@ -190,9 +191,7 @@ function needAccess(options, tier) {
 
 function storeCipher(input) {
   if (input.lumen_encrypted === true) return refuse("AZN-VAULT-LUMEN-ENCRYPT-CLAIM");
-  if (input.key_role === "pointer-observer" || input.key_role === "pointer_observer") {
-    return refuse("AZN-VAULT-POINTER-OBSERVER-KEY");
-  }
+  if (isPointerObserver(input.key_role)) return refuse("AZN-VAULT-POINTER-OBSERVER-KEY");
   for (const banned of ["plaintext", "keys", "payload", "user_content"]) {
     if (Object.hasOwn(input, banned)) return refuse("AZN-VAULT-PLAINTEXT");
   }
@@ -263,6 +262,19 @@ function hashesOk(packetHash, frameHash, ackHashes) {
   return pass();
 }
 
+function isPointerObserver(role) {
+  if (typeof role !== "string") return false;
+  return role.toLowerCase().replaceAll("_", "-") === "pointer-observer";
+}
+
+function sameValue(left, right) {
+  try {
+    return canonical(left) === canonical(right);
+  } catch {
+    return false;
+  }
+}
+
 export function holdPacket(spool, packet, options = {}) {
   const gate = needGate(options);
   if (!gate.ok) return gate;
@@ -311,7 +323,17 @@ export function admitHandoff(spool, input, options = {}) {
   if (!held) return refuse("AZN-VAULT-SPOOL-MISS");
   if (held.ciphertext !== cipher.ciphertext) return refuse("AZN-VAULT-CIPHERTEXT-MUTATED");
   const handoff = handoffRecord({ ...body, ciphertext: cipher.ciphertext });
+  if (Object.hasOwn(spool.handoffs, id)) {
+    if (!sameValue(spool.handoffs[id], handoff)) return refuse("AZN-VAULT-HANDOFF-OVERWRITE");
+    return pass({
+      handoff: spool.handoffs[id],
+      deleted: false,
+      still_held: true,
+      replay: true,
+    });
+  }
   spool.handoffs[id] = handoff;
+  spool.tiers[id] = "first_layer";
   return pass({ handoff, deleted: false, still_held: Object.hasOwn(spool.packets, id) });
 }
 
@@ -340,19 +362,25 @@ export function assembleReceipt({ packet_hash, frame_hash, ack_hashes, tier, cus
     tier,
     hashes: labeled,
     linkage: LINKAGE,
+    self_attested: true,
+    attestation: "self",
     decryption_complete: false,
     status: STATUS,
     quarantine_durable: false,
     rehash: false,
   };
+  // Self-attested binding: SHA-256 of the canonical body. No key is used.
+  // Linkage is hash-linked, unsigned. There is no receipt signing path.
   body.binding = sha256Hex(canonicalBytes(body));
-  return pass({ receipt: body });
+  return pass({ receipt: body, self_attested: true, linkage: LINKAGE });
 }
 
 function receiptFields(body) {
   if (body.v !== RECEIPT_V) return refuse("AZN-VAULT-LINKAGE");
   if (body.author !== AUTHOR) return refuse("AZN-VAULT-LINKAGE");
   if (body.linkage !== LINKAGE) return refuse("AZN-VAULT-LINKAGE");
+  if (body.self_attested !== true || body.attestation !== "self") return refuse("AZN-VAULT-LINKAGE");
+  if (Object.hasOwn(body, "sig")) return refuse("AZN-VAULT-LINKAGE");
   if (body.status !== STATUS) return refuse("AZN-VAULT-STATUS");
   if (body.decryption_complete !== false) return refuse("AZN-VAULT-DECRYPT-CLAIM");
   if (body.quarantine_durable !== false) return refuse("AZN-VAULT-QUARANTINE-NOT-DURABLE");
@@ -399,10 +427,24 @@ export function commitReceipt(spool, receipt, options = {}) {
   const fields = receiptFields(body);
   if (!fields.ok) return fields;
   const id = idOf(body.packet_hash, body.frame_hash);
-  if (!Object.hasOwn(spool.handoffs, id)) return refuse("AZN-VAULT-RECEIPT-UNBOUND");
-  if (spool.handoffs[id].ciphertext === undefined) return refuse("AZN-VAULT-CIPHERTEXT-ABSENT");
+  const handoff = spool.handoffs[id];
+  if (!handoff) return refuse("AZN-VAULT-RECEIPT-UNBOUND");
+  if (handoff.ciphertext === undefined) return refuse("AZN-VAULT-CIPHERTEXT-ABSENT");
+  if (!sameValue(body.ack_hashes, handoff.ack_hashes)) return refuse("AZN-VAULT-RECEIPT-BIND");
+  if (body.tier !== spool.tiers[id]) return refuse("AZN-VAULT-TIER-ORDER");
+  if (Object.hasOwn(spool.receipts, id)) {
+    if (!sameValue(spool.receipts[id], body)) return refuse("AZN-VAULT-RECEIPT-OVERWRITE");
+    return pass({
+      bound: true,
+      deleted: false,
+      replay: true,
+      self_attested: true,
+      linkage: LINKAGE,
+      ordering_guard: true,
+    });
+  }
   spool.receipts[id] = body;
-  return pass({ bound: true, deleted: false });
+  return pass({ bound: true, deleted: false, self_attested: true, linkage: LINKAGE, ordering_guard: true });
 }
 
 export function releaseSpool(spool, query, options = {}) {
@@ -421,13 +463,15 @@ export function releaseSpool(spool, query, options = {}) {
   if (!Object.hasOwn(spool.packets, id)) return refuse("AZN-VAULT-SPOOL-MISS");
   const receipt = spool.receipts[id];
   if (!receipt || receipt.packet_hash !== body.packet_hash || receipt.frame_hash !== body.frame_hash) {
-    return refuse("AZN-VAULT-DELETE-BEFORE-RECEIPT");
+    const denied = refuse("AZN-VAULT-DELETE-BEFORE-RECEIPT");
+    denied.ordering_guard = true;
+    return denied;
   }
   delete spool.packets[id];
-  return pass({ deleted: true });
+  return pass({ deleted: true, ordering_guard: true, self_attested: true, linkage: LINKAGE });
 }
 
-export function promoteTier(record, options = {}) {
+export function promoteTier(spool, record, options = {}) {
   if (options.scheduler === true) return refuse("AZN-VAULT-NO-SCHEDULER");
   const gate = needGate(options);
   if (!gate.ok) return gate;
@@ -440,15 +484,22 @@ export function promoteTier(record, options = {}) {
   if (!snap.ok) return snap;
   const body = snap.value;
   if (body.age_from !== "first_admission") return refuse("AZN-VAULT-AGE-BASIS");
+  const hashes = hashesOk(body.packet_hash, body.frame_hash, []);
+  if (!hashes.ok) return hashes;
   if (!TIERS.includes(body.tier)) return refuse("AZN-VAULT-TIER-ORDER");
   const config = checkTierConfig(options.tiers);
   if (!config.ok) return config;
+  const id = idOf(body.packet_hash, body.frame_hash);
+  if (!spool || !spool.handoffs || !Object.hasOwn(spool.handoffs, id)) return refuse("AZN-VAULT-RECEIPT-UNBOUND");
+  const current = spool.tiers[id];
+  if (current !== body.tier) return refuse("AZN-VAULT-TIER-ORDER");
   const to = options.to;
-  if (NEXT_TIER[body.tier] !== to) return refuse("AZN-VAULT-TIER-ORDER");
+  if (NEXT_TIER[current] !== to) return refuse("AZN-VAULT-TIER-ORDER");
   const access = needAccess(options, to);
   if (!access.ok) return access;
+  spool.tiers[id] = to;
   return pass({
-    from: body.tier,
+    from: current,
     to,
     age_from: "first_admission",
     manual: true,
@@ -459,6 +510,10 @@ export function promoteTier(record, options = {}) {
 export function admitLattice(lattice, input, options = {}) {
   const gate = needGate(options);
   if (!gate.ok) return gate;
+  const key = needKey(options);
+  if (!key.ok) return key;
+  const access = needAccess(options, options.tier);
+  if (!access.ok) return access;
   const cleaner = needCleaner(options);
   if (!cleaner.ok) return cleaner;
   if (!lattice || lattice.tiebreak !== "synced") return refuse("LATTICE-SYNC-NO-OFFLINE");
@@ -481,6 +536,10 @@ export function admitLattice(lattice, input, options = {}) {
 export function syncTiebreak(lattice, input, options = {}) {
   const gate = needGate(options);
   if (!gate.ok) return gate;
+  const key = needKey(options);
+  if (!key.ok) return key;
+  const access = needAccess(options, options.tier);
+  if (!access.ok) return access;
   const cleaner = needCleaner(options);
   if (!cleaner.ok) return cleaner;
   if (!lattice || lattice.tiebreak !== "synced") return refuse("LATTICE-SYNC-NO-OFFLINE");
