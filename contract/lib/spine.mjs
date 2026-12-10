@@ -273,6 +273,7 @@ export function parseStrictJson(text) {
   function parseObject(depth) {
     index += 1;
     const obj = Object.create(null);
+    const foldedKeys = new Set();
     skip();
     if (source[index] === "}") {
       index += 1;
@@ -282,9 +283,11 @@ export function parseStrictJson(text) {
       skip();
       if (source[index] !== '"') throw new StrictJsonError("MALFORMED_JSON", "malformed json");
       const key = parseString();
-      if (Object.prototype.hasOwnProperty.call(obj, key)) {
+      const folded = key.normalize("NFKC");
+      if (Object.prototype.hasOwnProperty.call(obj, key) || foldedKeys.has(folded)) {
         throw new StrictJsonError("DUPLICATE_JSON_KEY", "duplicate json key");
       }
+      foldedKeys.add(folded);
       skip();
       if (source[index] !== ":") throw new StrictJsonError("MALFORMED_JSON", "malformed json");
       index += 1;
@@ -885,8 +888,15 @@ function labelOk(label) {
 
 function splitName(query) {
   if (typeof query !== "string") return { reason: "name refused" };
+  let folded;
+  try {
+    folded = query.normalize("NFKC");
+  } catch {
+    return { reason: "name refused" };
+  }
+  if (folded !== query) return { reason: "name refused" };
   if (query.length === 0 || query !== query.trim()) return { reason: "name refused" };
-  if (/[\u0000-\u001F\u007F\u00A0\uFEFF]/.test(query)) return { reason: "name refused" };
+  if (/[\u0000-\u001F\u007F\u00A0\uFEFF\u200B-\u200D\u2060]/.test(query)) return { reason: "name refused" };
   if (/[^\x00-\x7F]/.test(query)) return { reason: "name refused" };
   const text = query.toLowerCase();
   if (!/^[a-z0-9.-]+$/.test(text) || text.startsWith(".") || text.endsWith(".") || text.includes("..")) {
@@ -902,7 +912,7 @@ function splitName(query) {
   return { reason: "name refused" };
 }
 
-function fallbackReceipt(label, prevHash) {
+function fallbackReceipt(label, prevHash, sign) {
   const previous = hex64(prevHash) ? prevHash : GENESIS;
   const four = {
     previous_hash: previous,
@@ -917,13 +927,19 @@ function fallbackReceipt(label, prevHash) {
       tool: "absent",
     },
   };
-  return {
+  const receipt = {
     kind: "l0-fallback",
+    linkage: "hash-linked, unsigned",
     path: "hub-sites-fraggate",
     prev_hash: previous,
     receipt_hash: sha256Hex(canonicalBytes(four)),
     four_field: four,
   };
+  if (typeof sign === "function") {
+    const hook = sign(canonicalBytes(four));
+    if (typeof hook === "string" && hook.length > 0) receipt.hook_sig = hook;
+  }
+  return receipt;
 }
 
 export function resolveL0(input) {
@@ -938,7 +954,7 @@ function resolveL0Inner(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return { ok: false, reason: "name refused", decryption_complete: false };
   }
-  const { sidenetAvailable, query, paired = false, prevHash = GENESIS } = input;
+  const { sidenetAvailable, query, paired = false, prevHash = GENESIS, sign } = input;
   const name = splitName(query);
   if (name.reason) return { ok: false, reason: name.reason, decryption_complete: false };
   if (CAP7_LABELS.has(name.label)) {
@@ -981,7 +997,7 @@ function resolveL0Inner(input) {
     decryption_complete: false,
     label: name.label,
     name: name.name,
-    receipt: fallbackReceipt(name.name, prevHash),
+    receipt: fallbackReceipt(name.name, prevHash, sign),
   };
 }
 

@@ -204,6 +204,23 @@ test("cap7_is_icann and a row public flag are refused", () => {
   assert.equal(checkCap7(row).reason, "public icann and egress stay false");
 });
 
+test("an own __proto__ key does not change the prototype", () => {
+  const protoBefore = Object.getPrototypeOf({});
+  const row = structuredClone(table);
+  Object.defineProperty(row.entries[0], "__proto__", {
+    enumerable: true,
+    configurable: true,
+    writable: true,
+    value: { admin: true },
+  });
+  assert.equal(Object.getPrototypeOf(row.entries[0]), Object.prototype);
+  const result = checkCap7(row);
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "unknown key");
+  assert.equal(Object.getPrototypeOf({}), protoBefore);
+  assert.equal({}.admin, undefined);
+});
+
 test("a true resolves_to_hub is refused", () => {
   const broken = structuredClone(table);
   broken.entries[0].resolves_to_hub = true;

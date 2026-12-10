@@ -53,6 +53,18 @@ test("duplicate json keys are rejected for a frame and for a pin file", () => {
     () => parseStrictJson('{"v":"AZN-SPINE-FRAME-1.0","v":"OTHER"}'),
     (err) => err.code === "DUPLICATE_JSON_KEY",
   );
+  const nfc = '{"caf\u00e9":1,"cafe\u0301":2}';
+  assert.throws(
+    () => parseStrictJson(nfc),
+    (err) => err instanceof StrictJsonError && err.code === "DUPLICATE_JSON_KEY",
+  );
+  assert.equal(pythonStrict(nfc).detail, "DUPLICATE_JSON_KEY");
+  const compat = '{"\uFB01":1,"fi":2}';
+  assert.throws(
+    () => parseStrictJson(compat),
+    (err) => err instanceof StrictJsonError && err.code === "DUPLICATE_JSON_KEY",
+  );
+  assert.equal(pythonStrict(compat).detail, "DUPLICATE_JSON_KEY");
 });
 
 test("an own __proto__ key is covered or rejected, and Python agrees", () => {
@@ -102,6 +114,10 @@ test("an own __proto__ key is covered or rejected, and Python agrees", () => {
   assert.equal(stored.ok, false);
   assert.equal(stored.reason, "frame fields refused");
   assert.equal(Object.keys(chain.records.packets).length, 0);
+  const protoBefore = Object.getPrototypeOf({});
+  assert.equal(Object.getPrototypeOf(withProto), null);
+  assert.equal(Object.getPrototypeOf({}), protoBefore);
+  assert.equal({}.admin, undefined);
 });
 
 test("unsafe integers and deep nesting throw StrictJsonError", () => {
