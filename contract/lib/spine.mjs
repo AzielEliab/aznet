@@ -643,57 +643,95 @@ function linkRefusal(tip, seq, prev) {
   return null;
 }
 
-function chainBucket(frame) {
-  if (frame.kind === "ack") return "acks";
-  if (frame.kind === "receipt") return "receipts";
-  return "packets";
+const SEEN_BOUND = 4096;
+const SEEN_TTL = 86400;
+
+function frameText(text) {
+  if (typeof text === "string") return text;
+  if (Buffer.isBuffer(text)) return text.toString("utf8");
+  return null;
 }
 
 function chainTip(chain, frame) {
-  const bucket = chainBucket(frame);
-  const tips = chain && chain.tips && chain.tips[bucket];
+  const tips = chain && chain.tips && chain.tips.packets;
   if (!tips) return null;
-  if (frame.kind === "ack") return tips[ackKey(frame.packet_id, signerHandle(frame))] || null;
   return tips[signerHandle(frame)] || null;
 }
 
 function heldRecord(chain, frame) {
-  const records = chain && chain.records && chain.records[chainBucket(frame)];
+  const records = chain && chain.records && chain.records.packets;
   if (!records) return null;
   const record = records[frame.prev_hash];
   if (!record || record.frame_hash !== frame.prev_hash) return null;
   return record;
 }
 
+function seenNow(options) {
+  if (options && Number.isFinite(options.now)) return options.now;
+  return Math.floor(Date.now() / 1000);
+}
+
+function rememberSeen(chain, hash, now) {
+  if (!chain.seen || typeof chain.seen !== "object" || Array.isArray(chain.seen)) {
+    chain.seen = Object.create(null);
+  }
+  const seen = chain.seen;
+  const at = seen[hash];
+  if (typeof at === "number" && now - at < SEEN_TTL) return false;
+  const keys = Object.keys(seen);
+  if (!Object.hasOwn(seen, hash) && keys.length >= SEEN_BOUND) {
+    let oldest = keys[0];
+    for (const key of keys) if (seen[key] < seen[oldest]) oldest = key;
+    delete seen[oldest];
+  }
+  seen[hash] = now;
+  return true;
+}
+
 /**
- * Forward unchanged bytes only when this hop holds the previous frame,
+ * Forward unchanged packet bytes only when this hop holds the previous packet,
  * or the empty-chain tip for a genesis prev_hash.
- * Does not accept the frame and does not rewrite bytes.
+ * Acks and receipts are not forwarded. Does not accept the packet and does not rewrite bytes.
  */
-export function forwardFrame(chain, text) {
-  if (typeof text !== "string") return refused("frame json refused", "MALFORMED_JSON");
-  const checked = verifyFrameBytes(text);
-  if (!checked.ok) return { ...checked, forwarded: false };
+export function forwardFrame(chain, text, options = {}) {
+  const original = frameText(text);
+  if (original === null) return { ...refused("frame json refused", "MALFORMED_JSON"), forwarded: false };
   let frame;
   try {
-    frame = parseFrame(text);
+    frame = parseFrame(original);
   } catch (err) {
     return { ...refused(strictReason(err), err instanceof StrictJsonError ? err.code : "MALFORMED_JSON"), forwarded: false };
   }
-  const tip = chainTip(chain, frame);
-  const tipHash = tip ? tip.hash : GENESIS;
-  const record = heldRecord(chain, frame);
-  if (frame.prev_hash === GENESIS) {
-    if (tip) return { ...refused("prev_hash does not match the previous frame", "BRIDGE-PREV-MISMATCH"), forwarded: false };
-    return { ok: true, reason: "", bytes: text, frame_hash: checked.frame_hash, forwarded: true, decryption_complete: false };
+  if (frame.kind !== "packet") {
+    return { ...refused("bridge forwards packets", "BRIDGE-PACKET-ONLY"), forwarded: false };
   }
-  if (!record) {
-    return { ...refused("bridge does not hold the previous frame", "BRIDGE-PREV-UNHELD"), forwarded: false };
+  const checked = verifyFrameBytes(original);
+  if (!checked.ok) return { ...checked, forwarded: false };
+  try {
+    const tip = chainTip(chain, frame);
+    const tipHash = tip ? tip.hash : GENESIS;
+    const record = heldRecord(chain, frame);
+    if (frame.prev_hash === GENESIS) {
+      if (tip) return { ...refused("prev_hash does not match the previous frame", "BRIDGE-PREV-MISMATCH"), forwarded: false };
+    } else if (!record) {
+      return { ...refused("bridge does not hold the previous frame", "BRIDGE-PREV-UNHELD"), forwarded: false };
+    } else if (frame.prev_hash !== tipHash) {
+      return { ...refused("prev_hash does not match the previous frame", "BRIDGE-PREV-MISMATCH"), forwarded: false };
+    }
+    if (!rememberSeen(chain, checked.frame_hash, seenNow(options))) {
+      return { ...refused("frame already forwarded", "BRIDGE-SEEN"), forwarded: false };
+    }
+  } catch {
+    return { ...refused("bridge chain refused", "BRIDGE-CHAIN-REFUSED"), forwarded: false };
   }
-  if (frame.prev_hash !== tipHash) {
-    return { ...refused("prev_hash does not match the previous frame", "BRIDGE-PREV-MISMATCH"), forwarded: false };
-  }
-  return { ok: true, reason: "", bytes: text, frame_hash: checked.frame_hash, forwarded: true, decryption_complete: false };
+  return {
+    ok: true,
+    reason: "",
+    bytes: original,
+    frame_hash: checked.frame_hash,
+    forwarded: true,
+    decryption_complete: false,
+  };
 }
 
 const CAP7_REAL = ["azgrid", "azcloak", "azvault", "azshift"];
@@ -1006,8 +1044,18 @@ export const CARRIERS = Object.freeze([
   },
 ]);
 
+function deepFreeze(value) {
+  if (!value || typeof value !== "object") return value;
+  if (!Object.isFrozen(value)) Object.freeze(value);
+  for (const key of Object.keys(value)) deepFreeze(value[key]);
+  return value;
+}
+
+deepFreeze(CARRIERS);
+
 const BEARERS = CARRIERS.map((row) => row.bearer);
-export { BEARERS };
+const LEGACY_BEARERS = ["lan", "wifi", "bluetooth", "rf", "photon", "am", "fm", "xm", "satellite"];
+export { BEARERS, LEGACY_BEARERS };
 
 export function checkManifest(manifest) {
   if (!manifest || manifest.v !== "AZN-NODE-MANIFEST-1.0") return refused("unknown manifest");
@@ -1030,11 +1078,21 @@ export function checkManifest(manifest) {
     return refused("nat peers fall back to relays");
   }
   const bearers = manifest.bearers || {};
-  if (Object.keys(bearers).sort().join(",") !== [...BEARERS].sort().join(",")) {
+  const got = Object.keys(bearers).sort().join(",");
+  const current = [...BEARERS].sort().join(",");
+  const legacy = [...LEGACY_BEARERS].sort().join(",");
+  let legacyBearers = false;
+  if (got === current) {
+    for (const name of BEARERS) {
+      if (bearers[name] !== false) return refused("bearers default off");
+    }
+  } else if (got === legacy) {
+    for (const name of LEGACY_BEARERS) {
+      if (bearers[name] !== false) return refused("bearers default off");
+    }
+    legacyBearers = true;
+  } else {
     return refused("bearer list refused");
-  }
-  for (const name of BEARERS) {
-    if (bearers[name] !== false) return refused("bearers default off");
   }
   const raw = b64urlDecode(manifest.public_key);
   if (!raw) return refused("public key must be 32 bytes");
@@ -1042,5 +1100,5 @@ export function checkManifest(manifest) {
   if (!derived.ok || derived.handle !== manifest.handle) {
     return refused("handle does not match the public key");
   }
-  return { ok: true, reason: "", handle: derived.handle, decryption_complete: false };
+  return { ok: true, reason: "", handle: derived.handle, legacy_bearers: legacyBearers, decryption_complete: false };
 }

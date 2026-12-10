@@ -78,11 +78,11 @@ A pass stores a link only when scope and confirm allow it. A check that does not
 
 A node that has two carriers is a bridge. It may forward a frame from one carrier to another. The bridge is untrusted for content. It does not hold the sender's private key, and this draft does not give it one.
 
-Before a hop forwards, it runs the strict parse and the snapshot, then verifies the Ed25519 signature. A byte string that does not parse is not a frame.
+Before a hop forwards a packet, it runs the strict parse and the snapshot, then verifies the Ed25519 signature. A byte string that does not parse is not a packet. A packet whose signature does not verify is not forwarded. An ack or a receipt is refused `BRIDGE-PACKET-ONLY` and is not forwarded. The accepting node checks those.
 
-The hop also checks `prev_hash`, and it forwards only when it holds the previous frame. The first frame uses 64 zero hex. An empty chain tip is that value, so the hop may forward that first frame. Every later frame needs the previous frame in this hop's store, and `prev_hash` must equal that frame's hash and this hop's chain tip. If the previous frame is not in the store, the hop refuses `BRIDGE-PREV-UNHELD` and forwards nothing. If the store has moved on and `prev_hash` is not the tip, the hop refuses `BRIDGE-PREV-MISMATCH` and forwards nothing. The hop does not invent a missing frame. It does not accept the frame into a chain. `expected_tip` stays the accepting node's check. A relay does not rewrite a tip.
+The hop also checks `prev_hash`, and it forwards a packet only when it holds the previous packet. The first packet uses 64 zero hex. An empty chain tip is that value, so the hop may forward that first packet once. The seen-set records that packet hash, and a second forward of the same hash is refused `BRIDGE-SEEN` while the entry is held. Every later packet needs the previous packet in this hop's store, and `prev_hash` must equal that packet's hash and this hop's chain tip. If the previous packet is not in the store, the hop refuses `BRIDGE-PREV-UNHELD` and forwards nothing. If the stored record's `frame_hash` is not that `prev_hash`, the hop refuses `BRIDGE-PREV-UNHELD` and forwards nothing. If the store has moved on and `prev_hash` is not the tip, the hop refuses `BRIDGE-PREV-MISMATCH` and forwards nothing. The hop does not invent a missing packet. It does not accept the packet into a chain. `expected_tip` stays the accepting node's check. A relay does not rewrite a tip.
 
-A failed verification is not forwarded. The hop drops the bytes. It does not repair them. A forward, when it happens, is the same bytes the hop received. The relay does not add, drop, or reorder fields. It does not wrap the spine frame in another spine frame. Chunk wrappers and file headers come off before the forward, and the next carrier puts on only its own wrapper. The vector is [bridge-forward.vector.json](bridge-forward.vector.json).
+A failed verification is not forwarded. The hop drops the bytes. It does not repair them. A forward, when it happens, is the same bytes the hop received. Re-serializing the packet is a rewrite. The relay does not add, drop, or reorder fields. It does not wrap the spine frame in another spine frame. Chunk wrappers and file headers come off before the forward, and the next carrier puts on only its own wrapper. The vector is [bridge-forward.vector.json](bridge-forward.vector.json).
 
 Cap-7 is not a forward bearer. `icann` and `cap7-egress` stay `AZP-BEARER-REFUSE`.
 
@@ -115,7 +115,7 @@ An ingress row (`am`, `fm`, `srx`) may leave only on a carrier that transmits. T
 
 ## Dedupe
 
-The seen-set is keyed by the frame hash and by nothing else. It is a forward cache. It is not the chain and it is not a tip.
+The seen-set is keyed by the packet hash and by nothing else. It is a forward cache. It is not the chain and it is not a tip. The bridge writes a forwarded packet hash into that cache and refuses `BRIDGE-SEEN` on a hit.
 
 | Rule | Value in this draft |
 | --- | --- |

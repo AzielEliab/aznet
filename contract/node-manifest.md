@@ -3,7 +3,7 @@
 **Author:** Aziel Eliab
 **License:** Apache-2.0
 
-A node manifest names one Ed25519 public key and the `#handle` derived from it. Bearers default off. The names are `lan`, `wifi`, `bluetooth`, `rf`, `photon`, `nfc`, `serial`, `usb`, `sd`, `am`, `fm`, `sat_rx`, `xm`, and `satellite`. `am`, `fm`, and `sat_rx` are receive-only. `xm` and `satellite` stay off. `relay_opt_in` is false. Paid satellite stays HELD and `satellite_spend` is false. `decryption_complete` stays false. `dns` and `registers_tld` are false. `cap7_is_icann`, `public_icann`, and `public_egress` are false.
+A node manifest names one Ed25519 public key and the `#handle` derived from it. Bearers default off. The current names are `lan`, `wifi`, `bluetooth`, `rf`, `photon`, `nfc`, `serial`, `usb`, `sd`, `am`, `fm`, `sat_rx`, `xm`, and `satellite`. `am`, `fm`, and `sat_rx` are receive-only. `xm` and `satellite` stay off. A manifest written before those five carrier rows names the earlier 9: `lan`, `wifi`, `bluetooth`, `rf`, `photon`, `am`, `fm`, `xm`, and `satellite`. That exact set still checks, with `legacy_bearers` true. The five added names are absent on it, not on. Any other set is refused. `relay_opt_in` is false. Paid satellite stays HELD and `satellite_spend` is false. `decryption_complete` stays false. `dns` and `registers_tld` are false. `cap7_is_icann`, `public_icann`, and `public_egress` are false.
 
 ## Handle
 

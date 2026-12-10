@@ -167,12 +167,12 @@ test("a bridge holds the previous frame, refuses otherwise, and does not rewrite
   const payload = Buffer.from(frameVector.payload_utf8, "utf8");
   const firstText = canonical(frameVector.frame);
   const empty = emptyChain();
-  const frozen = JSON.stringify(empty);
+  const frozen = JSON.stringify({ records: empty.records, tips: empty.tips });
   const first = forwardFrame(empty, firstText);
   assert.equal(first.ok, true, first.reason);
   assert.equal(first.forwarded, true);
   assert.equal(first.bytes, firstText);
-  assert.equal(JSON.stringify(empty), frozen);
+  assert.equal(JSON.stringify({ records: empty.records, tips: empty.tips }), frozen);
 
   const missingText = canonical(packet(a, b, 2, "ab".repeat(32), payload));
   const missing = forwardFrame(emptyChain(), missingText);
@@ -186,11 +186,11 @@ test("a bridge holds the previous frame, refuses otherwise, and does not rewrite
   assert.equal(accepted.ok, true, accepted.reason);
   const prev = chain.tips.packets[a.handle].hash;
   const secondText = canonical(packet(a, b, 2, prev, payload));
-  const before = JSON.stringify(chain);
+  const before = JSON.stringify({ records: chain.records, tips: chain.tips });
   const second = forwardFrame(chain, secondText);
   assert.equal(second.ok, true, second.reason);
   assert.equal(second.bytes, secondText);
-  assert.equal(JSON.stringify(chain), before);
+  assert.equal(JSON.stringify({ records: chain.records, tips: chain.tips }), before);
 
   const rewritten = secondText.replace(a.handle, b.handle);
   assert.notEqual(rewritten, secondText);
@@ -220,4 +220,138 @@ test("bearer names stay in sync with carriers.md", () => {
   assert.equal(sat.ingress_only, true);
   assert.equal(sat.transmit, false);
   assert.match(spec, /`sat_rx` \| Receive-only/);
+  assert.equal(Object.isFrozen(CARRIERS), true);
+  assert.equal(Object.isFrozen(CARRIERS[0]), true);
+  assert.throws(() => {
+    CARRIERS[0].readiness = "READY";
+  });
+});
+
+test("a tampered signature is not forwarded", () => {
+  const firstText = canonical(frameVector.frame);
+  const flipped = frameVector.sig.endsWith("A") ? "B" : "A";
+  const tampered = firstText.replace(frameVector.sig, `${frameVector.sig.slice(0, -1)}${flipped}`);
+  assert.notEqual(tampered, firstText);
+  const refused = forwardFrame(emptyChain(), tampered);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.forwarded, false);
+  assert.equal(refused.reason, "signature does not verify");
+  assert.equal(Object.hasOwn(refused, "bytes"), false);
+});
+
+test("a tip that has moved refuses the old prev_hash", () => {
+  const { a, b } = pair();
+  const payload = Buffer.from(frameVector.payload_utf8, "utf8");
+  const chain = emptyChain();
+  const opened = acceptFrame(chain, frameVector.frame, { ...ALLOW, payload, expected_tip: GENESIS });
+  assert.equal(opened.ok, true, opened.reason);
+  const firstHash = chain.tips.packets[a.handle].hash;
+  const second = packet(a, b, 2, firstHash, payload);
+  const stored = acceptFrame(chain, second, { ...ALLOW, payload, expected_tip: firstHash });
+  assert.equal(stored.ok, true, stored.reason);
+  const stale = forwardFrame(chain, canonical(packet(a, b, 3, firstHash, payload)));
+  assert.equal(stale.code, "BRIDGE-PREV-MISMATCH");
+  assert.equal(stale.forwarded, false);
+});
+
+test("a held record whose frame_hash differs is not the previous packet", () => {
+  const { a, b } = pair();
+  const payload = Buffer.from(frameVector.payload_utf8, "utf8");
+  const prev = "ab".repeat(32);
+  const chain = emptyChain();
+  chain.tips.packets[a.handle] = { seq: 1, hash: prev };
+  chain.records.packets[prev] = { frame_hash: "cd".repeat(32) };
+  const refused = forwardFrame(chain, canonical(packet(a, b, 2, prev, payload)));
+  assert.equal(refused.code, "BRIDGE-PREV-UNHELD");
+  assert.equal(refused.forwarded, false);
+});
+
+test("forwarded bytes stay byte-identical to the input", () => {
+  const pretty = canonical(frameVector.frame).replace("{", "{ ");
+  assert.notEqual(pretty, canonical(parseStrictJson(pretty)));
+  const out = forwardFrame(emptyChain(), pretty);
+  assert.equal(out.ok, true, out.reason);
+  assert.equal(out.bytes, pretty);
+  const buf = Buffer.from(pretty, "utf8");
+  const viaBuf = forwardFrame(emptyChain(), buf);
+  assert.equal(viaBuf.ok, true, viaBuf.reason);
+  assert.equal(typeof viaBuf.bytes, "string");
+  assert.equal(viaBuf.bytes, pretty);
+});
+
+test("a non-string that is not a buffer is refused", () => {
+  for (const input of [{ kind: "packet" }, 1, null]) {
+    const refused = forwardFrame(emptyChain(), input);
+    assert.equal(refused.ok, false);
+    assert.equal(refused.code, "MALFORMED_JSON");
+    assert.equal(refused.forwarded, false);
+  }
+});
+
+test("acks and receipts are not forwarded", () => {
+  const ack = parseStrictJson(readFileSync(new URL("../plane-p-ack.vector.json", import.meta.url), "utf8"));
+  const ackOut = forwardFrame(emptyChain(), canonical(ack.ack));
+  assert.equal(ackOut.code, "BRIDGE-PACKET-ONLY");
+  assert.equal(ackOut.forwarded, false);
+  assert.notEqual(ackOut.reason, "four-field object is required");
+  const receiptOut = forwardFrame(emptyChain(), canonical(frameVector.receipt));
+  assert.equal(receiptOut.code, "BRIDGE-PACKET-ONLY");
+  assert.equal(receiptOut.forwarded, false);
+  assert.notEqual(receiptOut.reason, "four-field object is required");
+});
+
+test("the same packet hash is not forwarded twice", () => {
+  const text = canonical(frameVector.frame);
+  const chain = emptyChain();
+  assert.equal(forwardFrame(chain, text, { now: 10 }).forwarded, true);
+  const again = forwardFrame(chain, text, { now: 11 });
+  assert.equal(again.code, "BRIDGE-SEEN");
+  assert.equal(again.forwarded, false);
+  const expired = forwardFrame(chain, text, { now: 10 + 86400 });
+  assert.equal(expired.forwarded, true, expired.reason);
+  const full = emptyChain();
+  full.seen = Object.create(null);
+  for (let i = 0; i < 4096; i += 1) full.seen[i.toString(16).padStart(64, "0")] = i;
+  const overflow = forwardFrame(full, text, { now: 5000 });
+  assert.equal(overflow.forwarded, true, overflow.reason);
+  assert.equal(Object.keys(full.seen).length, 4096);
+  assert.equal(Object.hasOwn(full.seen, "0".repeat(64)), false);
+});
+
+test("a hostile chain refuses and does not throw", () => {
+  const text = canonical(frameVector.frame);
+  const { proxy, revoke } = Proxy.revocable(emptyChain(), {});
+  revoke();
+  let thrown = false;
+  let revoked;
+  try {
+    revoked = forwardFrame(proxy, text);
+  } catch {
+    thrown = true;
+  }
+  assert.equal(thrown, false);
+  assert.equal(revoked.code, "BRIDGE-CHAIN-REFUSED");
+  assert.equal(revoked.forwarded, false);
+  const hostile = new Proxy({}, { get() { throw new Error("hostile"); } });
+  const out = forwardFrame(hostile, text);
+  assert.equal(out.code, "BRIDGE-CHAIN-REFUSED");
+  assert.equal(out.forwarded, false);
+});
+
+test("spec sentences are pinned by meaning", () => {
+  assert.match(spec, /then verifies the Ed25519 signature/);
+  assert.equal(spec.includes("does not verify the Ed25519 signature"), false);
+  assert.equal(spec.includes("Every later frame"), false);
+  assert.match(spec, /Every later packet/);
+  assert.match(spec, /BRIDGE-PACKET-ONLY/);
+  assert.match(spec, /same bytes the hop received/);
+  assert.match(spec, /Re-serializing the packet is a rewrite/);
+  assert.match(spec, /refuses `BRIDGE-SEEN`/);
+  assert.equal((spec.match(/Cap-7 is not ICANN/g) || []).length, 2);
+  assert.equal(spec.replaceAll("Cap-7 is not ICANN", "").includes("Cap-7 is ICANN"), false);
+  const weakened = spec.replace("then verifies the Ed25519 signature", "then skips the Ed25519 signature");
+  assert.equal(/then verifies the Ed25519 signature/.test(weakened), false);
+  const flipped = spec.replace("Cap-7 is not ICANN", "Cap-7 is ICANN");
+  assert.equal(flipped.includes("Cap-7 is ICANN"), true);
+  assert.equal((flipped.match(/Cap-7 is not ICANN/g) || []).length, 1);
 });
