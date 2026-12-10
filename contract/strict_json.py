@@ -121,8 +121,19 @@ def parse_strict(text: str):
                     hex_text = source[index + 1 : index + 5]
                     if len(hex_text) != 4 or any(c not in "0123456789abcdefABCDEF" for c in hex_text):
                         raise StrictJsonError("MALFORMED_JSON", "malformed json")
-                    out.append(chr(int(hex_text, 16)))
-                    index += 5
+                    code = int(hex_text, 16)
+                    after = index + 5
+                    if 0xD800 <= code <= 0xDBFF and source[after : after + 2] == "\\u":
+                        low_hex = source[after + 2 : after + 6]
+                        if len(low_hex) == 4 and all(c in "0123456789abcdefABCDEF" for c in low_hex):
+                            low = int(low_hex, 16)
+                            if 0xDC00 <= low <= 0xDFFF:
+                                point = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+                                out.append(chr(point))
+                                index = after + 6
+                                continue
+                    out.append(chr(code))
+                    index = after
                     continue
                 raise StrictJsonError("MALFORMED_JSON", "malformed json")
             if ord(ch) < 32:

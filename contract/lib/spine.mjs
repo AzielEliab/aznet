@@ -224,7 +224,19 @@ export function parseStrictJson(text) {
         if (esc === "u") {
           const hex = source.slice(index + 1, index + 5);
           if (!/^[0-9a-fA-F]{4}$/.test(hex)) throw new StrictJsonError("MALFORMED_JSON", "malformed json");
-          out += String.fromCharCode(Number.parseInt(hex, 16));
+          const code = Number.parseInt(hex, 16);
+          if (code >= 0xd800 && code <= 0xdbff && source.slice(index + 5, index + 7) === "\\u") {
+            const lowHex = source.slice(index + 7, index + 11);
+            if (/^[0-9a-fA-F]{4}$/.test(lowHex)) {
+              const low = Number.parseInt(lowHex, 16);
+              if (low >= 0xdc00 && low <= 0xdfff) {
+                out += String.fromCodePoint(0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00));
+                index += 11;
+                continue;
+              }
+            }
+          }
+          out += String.fromCharCode(code);
           index += 5;
           continue;
         }
@@ -339,25 +351,49 @@ function strictReason(err) {
   return "frame json refused";
 }
 
-function snapshotFrame(frame) {
-  if (frame === null || typeof frame !== "object" || Array.isArray(frame)) {
-    return { ok: false, reason: "frame must be an object" };
+function snapshotValue(value, depth) {
+  if (value === null || typeof value === "boolean" || typeof value === "string") {
+    return { ok: true, value };
   }
+  if (typeof value === "number") {
+    if (Object.is(value, -0) || !Number.isInteger(value)) {
+      return { ok: false, reason: "non-canonical number" };
+    }
+    if (!Number.isSafeInteger(value)) return { ok: false, reason: "unsafe integer" };
+    return { ok: true, value };
+  }
+  if (typeof value !== "object") return { ok: false, reason: "frame json refused" };
+  if (depth > 32) return { ok: false, reason: "frame json refused" };
   let symbols = [];
   let names = [];
   try {
-    symbols = Object.getOwnPropertySymbols(frame);
-    names = Object.getOwnPropertyNames(frame);
+    symbols = Object.getOwnPropertySymbols(value);
+    names = Object.getOwnPropertyNames(value);
   } catch {
     return { ok: false, reason: "frame must be an object" };
   }
   if (symbols.length > 0) return { ok: false, reason: "symbol key refused" };
+  if (Array.isArray(value)) {
+    const listed = ownIndexValues(value, "frame json refused");
+    if (!listed.ok) return listed;
+    if (names.some((key) => key !== "length" && key === "toJSON")) {
+      return { ok: false, reason: "toJSON refused" };
+    }
+    const copy = [];
+    for (const item of listed.value) {
+      if (item === undefined) return { ok: false, reason: "frame json refused" };
+      const child = snapshotValue(item, depth + 1);
+      if (!child.ok) return child;
+      copy.push(child.value);
+    }
+    return { ok: true, value: copy };
+  }
   const copy = Object.create(null);
   for (const key of names) {
     if (key === "toJSON") return { ok: false, reason: "toJSON refused" };
     let desc;
     try {
-      desc = Object.getOwnPropertyDescriptor(frame, key);
+      desc = Object.getOwnPropertyDescriptor(value, key);
     } catch {
       return { ok: false, reason: "accessor refused" };
     }
@@ -365,26 +401,28 @@ function snapshotFrame(frame) {
       return { ok: false, reason: "accessor refused" };
     }
     if (!desc.enumerable) return { ok: false, reason: "non-enumerable key refused" };
-    if (typeof desc.value === "function") return { ok: false, reason: "toJSON refused" };
+    if (typeof desc.value === "function" || desc.value === undefined) {
+      return { ok: false, reason: "frame json refused" };
+    }
+    const child = snapshotValue(desc.value, depth + 1);
+    if (!child.ok) return child;
     Object.defineProperty(copy, key, {
-      value: desc.value,
+      value: child.value,
       enumerable: true,
       writable: true,
       configurable: true,
     });
   }
-  let text;
-  try {
-    text = JSON.stringify(copy);
-  } catch {
-    return { ok: false, reason: "frame json refused" };
+  return { ok: true, value: copy };
+}
+
+function snapshotFrame(frame) {
+  if (frame === null || typeof frame !== "object" || Array.isArray(frame)) {
+    return { ok: false, reason: "frame must be an object" };
   }
-  if (typeof text !== "string") return { ok: false, reason: "frame json refused" };
-  try {
-    return { ok: true, frame: parseStrictJson(text) };
-  } catch (err) {
-    return { ok: false, reason: strictReason(err) };
-  }
+  const snap = snapshotValue(frame, 0);
+  if (!snap.ok) return snap;
+  return { ok: true, frame: snap.value };
 }
 
 export function parseFrame(text) {
@@ -634,9 +672,9 @@ function dataObject(value) {
   return { ok: true, value: data };
 }
 
-function reservedLabels(value) {
-  if (!Array.isArray(value)) return { ok: false, reason: "4 reserved slots" };
-  const labels = [];
+function ownIndexValues(value, shapeReason) {
+  if (!Array.isArray(value)) return { ok: false, reason: shapeReason };
+  const items = [];
   for (let i = 0; i < value.length; i += 1) {
     let desc;
     try {
@@ -644,13 +682,22 @@ function reservedLabels(value) {
     } catch {
       return { ok: false, reason: "accessor refused" };
     }
-    if (!desc || typeof desc.get === "function" || typeof desc.set === "function") {
+    if (!desc) return { ok: false, reason: shapeReason };
+    if (typeof desc.get === "function" || typeof desc.set === "function") {
       return { ok: false, reason: "accessor refused" };
     }
-    if (typeof desc.value !== "string") return { ok: false, reason: "4 reserved slots" };
-    labels.push(desc.value);
+    items.push(desc.value);
   }
-  return { ok: true, value: labels };
+  return { ok: true, value: items };
+}
+
+function reservedLabels(value) {
+  const listed = ownIndexValues(value, "4 reserved slots");
+  if (!listed.ok) return listed;
+  if (listed.value.some((item) => typeof item !== "string")) {
+    return { ok: false, reason: "4 reserved slots" };
+  }
+  return listed;
 }
 
 export function checkCap7(table) {
@@ -675,9 +722,10 @@ export function checkCap7(table) {
   if (data.public_icann !== false || data.public_egress !== false) {
     return refused("public icann and egress stay false");
   }
+  const listed = ownIndexValues(data.entries, "exactly 7 names");
+  if (!listed.ok) return refused(listed.reason);
   const rows = [];
-  if (!Array.isArray(data.entries)) return refused("exactly 7 names");
-  for (const entry of data.entries) {
+  for (const entry of listed.value) {
     const row = dataObject(entry);
     if (!row.ok) return refused(row.reason);
     if (Object.keys(row.value).some((key) => !rowKeys.includes(key))) return refused("unknown key");
@@ -716,6 +764,7 @@ export function checkCap7(table) {
   const reserved = reservedLabels(slots.reserved);
   if (!reserved.ok) return refused(reserved.reason);
   if (reserved.value.join(",") !== "ae,corpus,godlock,hdj") return refused("4 reserved slots");
+  if (slots.reserved_count !== 4) return refused("4 reserved slots");
   if (slots.user_claimable !== 3) return refused("3 user-claimable slots");
   return { ok: true, reason: "", decryption_complete: false };
 }

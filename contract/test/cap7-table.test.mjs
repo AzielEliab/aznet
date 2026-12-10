@@ -97,6 +97,34 @@ test("a null row, a non-array reserved list, and a label getter are refused", ()
     },
   });
   assert.equal(checkCap7(getter).reason, "accessor refused");
+  let indexReads = 0;
+  const indexGetter = structuredClone(table);
+  const first = indexGetter.entries[0];
+  Object.defineProperty(indexGetter.entries, "0", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      indexReads += 1;
+      return first;
+    },
+  });
+  assert.equal(checkCap7(indexGetter).reason, "accessor refused");
+  assert.equal(indexReads, 0);
+  const slotGetter = structuredClone(table);
+  Object.defineProperty(slotGetter.per_node_aziel_slots.reserved, "0", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      return "ae";
+    },
+  });
+  assert.equal(checkCap7(slotGetter).reason, "accessor refused");
+  const claimable = structuredClone(table);
+  claimable.per_node_aziel_slots.user_claimable = 2;
+  assert.equal(checkCap7(claimable).reason, "3 user-claimable slots");
+  const counted = structuredClone(table);
+  counted.per_node_aziel_slots.reserved_count = 3;
+  assert.equal(checkCap7(counted).reason, "4 reserved slots");
 });
 
 test("a true resolves_to_hub is refused", () => {

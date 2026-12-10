@@ -160,6 +160,12 @@ test("a throwing query is refused, and the label length stops at 63", () => {
   assert.equal(refused.reason, "name refused");
   assert.equal(refused.path, undefined);
   assert.equal(refused.receipt, undefined);
+  const hyphen = `${"a".repeat(31)}-${"b".repeat(31)}`;
+  assert.equal(hyphen.length, 63);
+  assert.equal(resolveL0({ sidenetAvailable: true, query: hyphen }).path, "aznet-sidenet");
+  assert.equal(resolveL0({ sidenetAvailable: true, query: `${"a".repeat(62)}-` }).reason, "name refused");
+  assert.equal(resolveL0({ sidenetAvailable: true, query: "azcloak", paired: "true" }).ok, false);
+  assert.equal(resolveL0({ sidenetAvailable: true, query: "azcloak", paired: "true" }).reason, "pairing and azbrowser flag required");
 });
 
 test("the same inputs always return the same path", () => {

@@ -48,7 +48,7 @@ An ack vector is in [plane-p-ack.vector.json](plane-p-ack.vector.json). `packet_
 
 ## What this checker does not do
 
-The handle is 55 bits of SHA-256. Matching the handle to the public key is not an extra ack authority. The ack check is the destination handle and the packet source. This code does not add a 55-bit authority proof. Bytes enter through `parseFrame`, `verifyFrameBytes`, and `acceptFrameBytes`. Those use the strict JSON parser, then a snapshot built from own data properties. The snapshot does not call `toJSON`. An own `toJSON` is refused. Accessors, symbol keys, and non-enumerable keys are refused. The checker verifies that snapshot and `acceptFrame` stores fields from that snapshot.
+The handle is 55 bits of SHA-256. Matching the handle to the public key is not an extra ack authority. The ack check is the destination handle and the packet source. This code does not add a 55-bit authority proof. Bytes enter through `parseFrame`, `verifyFrameBytes`, and `acceptFrameBytes`. Those use the strict JSON parser, then a snapshot that walks own data properties at every depth. The snapshot does not call `toJSON`. An own `toJSON` at any depth is refused. Accessors, symbol keys, and non-enumerable keys are refused. The checker verifies that snapshot and `acceptFrame` stores fields from that snapshot.
 
 `JSON.parse` followed by `acceptFrame` loses duplicate detection. `JSON.parse` keeps the last duplicate key, so the object no longer has a duplicate, and `acceptFrame` cannot see it. The same collapse turns `1.0` into `1` before `acceptFrame`. Duplicate keys and non-canonical number tokens are refused on the bytes path.
 

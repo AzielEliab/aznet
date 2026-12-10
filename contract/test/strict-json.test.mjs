@@ -341,12 +341,81 @@ test("toJSON does not replace the snapshotted frame", () => {
   const payload = Buffer.from("tojson-packet", "utf8");
   const body = packetBody(a, b, payload);
   const other = packetBody(a, c, payload);
-  const own = { ...body, toJSON() { return other; } };
+  let ownCalls = 0;
+  const own = {
+    ...body,
+    toJSON() {
+      ownCalls += 1;
+      return other;
+    },
+  };
   assert.equal(acceptFrame(emptyChain(), own, allow(payload)).reason, "toJSON refused");
-  const inherited = Object.assign(Object.create({ toJSON() { return other; } }), body);
+  assert.equal(ownCalls, 0);
+  let inheritedCalls = 0;
+  const inherited = Object.assign(Object.create({
+    toJSON() {
+      inheritedCalls += 1;
+      return other;
+    },
+  }), body);
   const chain = emptyChain();
   const stored = acceptFrame(chain, inherited, allow(payload));
   assert.equal(stored.ok, true, stored.reason);
+  assert.equal(inheritedCalls, 0);
   assert.equal(chain.records.packets[stored.frame_hash].dst_handle, b.handle);
   assert.notEqual(b.handle, c.handle);
+  let nestedCalls = 0;
+  const nested = {
+    ...body,
+    dst_handle: {
+      toJSON() {
+        nestedCalls += 1;
+        return b.handle;
+      },
+    },
+  };
+  assert.equal(acceptFrame(emptyChain(), nested, allow(payload)).reason, "toJSON refused");
+  assert.equal(nestedCalls, 0);
+  const hidden = { ...body };
+  Object.defineProperty(hidden, "extra", { enumerable: true, writable: true, configurable: true, value: undefined });
+  assert.equal(acceptFrame(emptyChain(), hidden, allow(payload)).reason, "frame json refused");
+});
+
+test("a surrogate pair and the same astral key are one duplicate", () => {
+  const astral = "\u{10000}";
+  const escaped = "\\uD800\\uDC00";
+  const text = `{"${escaped}":1,"${astral}":2}`;
+  assert.throws(
+    () => parseStrictJson(text),
+    (err) => err instanceof StrictJsonError && err.code === "DUPLICATE_JSON_KEY",
+  );
+  const py = pythonStrict(text);
+  assert.equal(py.ok, false);
+  assert.equal(py.detail, "DUPLICATE_JSON_KEY");
+  const once = `{"${escaped}":1}`;
+  const key = Object.keys(parseStrictJson(once))[0];
+  assert.equal(key.codePointAt(0), 0x10000);
+  assert.equal([...key].length, 1);
+  const run = spawnSync(
+    "python3",
+    [
+      "-c",
+      [
+        "import sys",
+        "sys.path.insert(0, 'contract')",
+        "from strict_json import parse_strict",
+        "value = parse_strict(sys.stdin.read())",
+        "key = next(iter(value))",
+        "print(len(key))",
+        "print(ord(key))",
+      ].join("\n"),
+    ],
+    {
+      input: once,
+      encoding: "utf8",
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
+    },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.stdout.trim().split("\n"), ["1", "65536"]);
 });
