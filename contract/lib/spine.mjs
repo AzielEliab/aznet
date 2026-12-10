@@ -7,6 +7,7 @@
  */
 
 import crypto from "node:crypto";
+import { types } from "node:util";
 
 export const WIRE = "AZN-SPINE-FRAME-1.0";
 export const AUTHOR = "Aziel Eliab";
@@ -188,6 +189,8 @@ export function parseStrictJson(text) {
     if (/[.eE]/.test(token)) {
       throw new StrictJsonError("NONCANONICAL_NUMBER", "non-canonical number");
     }
+    const digits = token.startsWith("-") ? token.slice(1) : token;
+    if (digits.length > 4300) throw new StrictJsonError("UNSAFE_INTEGER", "unsafe integer");
     let value;
     try {
       value = JSON.parse(token);
@@ -203,47 +206,45 @@ export function parseStrictJson(text) {
     return value;
   }
 
+  function pushUnit(buf, code) {
+    const last = buf.text.charCodeAt(buf.text.length - 1);
+    if (last >= 0xd800 && last <= 0xdbff && code >= 0xdc00 && code <= 0xdfff) {
+      const point = 0x10000 + ((last - 0xd800) << 10) + (code - 0xdc00);
+      buf.text = buf.text.slice(0, -1) + String.fromCodePoint(point);
+      return;
+    }
+    buf.text += code > 0xffff ? String.fromCodePoint(code) : String.fromCharCode(code);
+  }
+
   function parseString() {
     index += 1;
-    let out = "";
+    const buf = { text: "" };
     while (index < source.length) {
       const ch = source[index];
       if (ch === '"') {
         index += 1;
-        return out;
+        return buf.text;
       }
       if (ch === "\\") {
         index += 1;
         const esc = source[index];
         const simple = { '"': '"', "\\": "\\", "/": "/", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
         if (Object.hasOwn(simple, esc)) {
-          out += simple[esc];
+          pushUnit(buf, simple[esc].charCodeAt(0));
           index += 1;
           continue;
         }
         if (esc === "u") {
           const hex = source.slice(index + 1, index + 5);
           if (!/^[0-9a-fA-F]{4}$/.test(hex)) throw new StrictJsonError("MALFORMED_JSON", "malformed json");
-          const code = Number.parseInt(hex, 16);
-          if (code >= 0xd800 && code <= 0xdbff && source.slice(index + 5, index + 7) === "\\u") {
-            const lowHex = source.slice(index + 7, index + 11);
-            if (/^[0-9a-fA-F]{4}$/.test(lowHex)) {
-              const low = Number.parseInt(lowHex, 16);
-              if (low >= 0xdc00 && low <= 0xdfff) {
-                out += String.fromCodePoint(0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00));
-                index += 11;
-                continue;
-              }
-            }
-          }
-          out += String.fromCharCode(code);
+          pushUnit(buf, Number.parseInt(hex, 16));
           index += 5;
           continue;
         }
         throw new StrictJsonError("MALFORMED_JSON", "malformed json");
       }
       if (ch < " ") throw new StrictJsonError("MALFORMED_JSON", "malformed json");
-      out += ch;
+      pushUnit(buf, ch.charCodeAt(0));
       index += 1;
     }
     throw new StrictJsonError("MALFORMED_JSON", "truncated json");
@@ -365,6 +366,11 @@ function snapshotValue(value, depth) {
     return { ok: true, value };
   }
   if (typeof value !== "object") return { ok: false, reason: "frame json refused" };
+  try {
+    if (types.isProxy(value)) return { ok: false, reason: "proxy refused" };
+  } catch {
+    return { ok: false, reason: "proxy refused" };
+  }
   if (value instanceof Number || value instanceof String || value instanceof Boolean) {
     return { ok: false, reason: "frame json refused" };
   }
@@ -422,6 +428,13 @@ function snapshotValue(value, depth) {
 }
 
 function snapshotFrame(frame) {
+  try {
+    if (frame !== null && typeof frame === "object" && types.isProxy(frame)) {
+      return { ok: false, reason: "proxy refused" };
+    }
+  } catch {
+    return { ok: false, reason: "proxy refused" };
+  }
   if (frame === null || typeof frame !== "object" || Array.isArray(frame)) {
     return { ok: false, reason: "frame must be an object" };
   }
@@ -450,19 +463,85 @@ export function verifyFrameBytes(text, options = {}) {
   }
 }
 
+function plainCopy(value, depth = 0) {
+  if (value === null || typeof value === "boolean" || typeof value === "string") return value;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new TypeError("number");
+    return value;
+  }
+  if (typeof value !== "object") throw new TypeError("value");
+  if (depth > 32) throw new TypeError("depth");
+  if (types.isProxy(value)) throw new TypeError("proxy");
+  if (Object.getOwnPropertySymbols(value).length > 0) throw new TypeError("symbol");
+  const names = Object.getOwnPropertyNames(value);
+  if (Array.isArray(value)) {
+    const copy = [];
+    for (let i = 0; i < value.length; i += 1) {
+      const desc = Object.getOwnPropertyDescriptor(value, String(i));
+      if (!desc || typeof desc.get === "function" || typeof desc.set === "function") {
+        throw new TypeError("accessor");
+      }
+      copy.push(plainCopy(desc.value, depth + 1));
+    }
+    return copy;
+  }
+  const copy = Object.create(null);
+  for (const key of names) {
+    if (key === "toJSON") throw new TypeError("toJSON");
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    if (!desc || typeof desc.get === "function" || typeof desc.set === "function") {
+      throw new TypeError("accessor");
+    }
+    if (!desc.enumerable) throw new TypeError("hidden");
+    if (typeof desc.value === "function" || desc.value === undefined) throw new TypeError("value");
+    Object.defineProperty(copy, key, {
+      value: plainCopy(desc.value, depth + 1),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return copy;
+}
+
+function restoreOwn(target, snap) {
+  if (Array.isArray(target)) {
+    target.length = 0;
+    for (const item of snap) target.push(item);
+    return;
+  }
+  for (const key of Object.getOwnPropertyNames(target)) delete target[key];
+  for (const key of Object.keys(snap)) target[key] = snap[key];
+}
+
 export function acceptFrameBytes(chain, text, options = {}) {
+  let before;
+  try {
+    before = plainCopy(chain);
+  } catch {
+    return refused("internal error", "INTERNAL");
+  }
   try {
     return acceptFrame(chain, parseFrame(text), options);
   } catch (err) {
-    const code = err instanceof StrictJsonError ? err.code : "FRAME_JSON_REFUSED";
-    return refused(strictReason(err), code);
+    try {
+      restoreOwn(chain, before);
+    } catch {
+      /* the chain itself cannot be restored */
+    }
+    if (err instanceof StrictJsonError) return refused(strictReason(err), err.code);
+    return refused("internal error", "INTERNAL");
   }
 }
 
 export function verifyFrame(frame, options = {}) {
-  const snap = snapshotFrame(frame);
-  if (!snap.ok) return refused(snap.reason);
-  return verifySnapshot(snap.frame, options);
+  try {
+    const snap = snapshotFrame(frame);
+    if (!snap.ok) return refused(snap.reason, snap.code);
+    return verifySnapshot(snap.frame, options);
+  } catch {
+    return refused("internal error", "INTERNAL");
+  }
 }
 
 function verifySnapshot(frame, options = {}) {
@@ -564,14 +643,35 @@ export function gateMutation({ scope, confirm, costIncurring = false }) {
   return { ok: true, reason: "", decryption_complete: false };
 }
 
-function snapshot(chain) {
-  return JSON.stringify(chain);
+function chainToken(chain) {
+  return canonical(plainCopy(chain));
 }
 
 export function acceptFrame(chain, frame, options = {}) {
+  let beforeCopy;
+  let beforeToken;
+  try {
+    beforeCopy = plainCopy(chain);
+    beforeToken = canonical(beforeCopy);
+  } catch {
+    return refused("internal error", "INTERNAL");
+  }
+  try {
+    return acceptFrameBody(chain, frame, options, beforeCopy, beforeToken);
+  } catch {
+    try {
+      restoreOwn(chain, beforeCopy);
+    } catch {
+      /* the chain itself cannot be restored */
+    }
+    return refused("internal error", "INTERNAL");
+  }
+}
+
+function acceptFrameBody(chain, frame, options, beforeCopy, beforeToken) {
   const snap = snapshotFrame(frame);
-  if (!snap.ok) return refused(snap.reason);
-  const before = snapshot(chain);
+  if (!snap.ok) return refused(snap.reason, snap.code);
+  const before = beforeToken;
   const gate = gateMutation(options);
   if (!gate.ok) return gate;
   const checked = verifySnapshot(snap.frame, options);
@@ -629,7 +729,7 @@ export function acceptFrame(chain, frame, options = {}) {
     chain.records.acks[key] = { levels: [...seen, frame.ack_level] };
     chain.tips.acks[key] = { seq: frame.seq, hash: checked.frame_hash };
   }
-  if (snapshot(chain) === before) return refused("sequence replay");
+  if (chainToken(chain) === before) return refused("sequence replay");
   return { ok: true, reason: "", frame_hash: checked.frame_hash, decryption_complete: false };
 }
 
@@ -657,34 +757,12 @@ function asArray(value) {
 }
 
 function dataObject(value) {
-  const array = asArray(value);
-  if (array === null || value === null || typeof value !== "object" || array) {
+  const snap = snapshotValue(value, 0);
+  if (!snap.ok) return snap;
+  if (snap.value === null || typeof snap.value !== "object" || Array.isArray(snap.value)) {
     return { ok: false, reason: "unknown key" };
   }
-  let symbols = [];
-  let names = [];
-  try {
-    symbols = Object.getOwnPropertySymbols(value);
-    names = Object.getOwnPropertyNames(value);
-  } catch {
-    return { ok: false, reason: "unknown key" };
-  }
-  if (symbols.some((sym) => sym !== Symbol.iterator)) return { ok: false, reason: "unknown key" };
-  const data = Object.create(null);
-  for (const key of names) {
-    let desc;
-    try {
-      desc = Object.getOwnPropertyDescriptor(value, key);
-    } catch {
-      return { ok: false, reason: "accessor refused" };
-    }
-    if (!desc || typeof desc.get === "function" || typeof desc.set === "function") {
-      return { ok: false, reason: "accessor refused" };
-    }
-    if (!desc.enumerable) return { ok: false, reason: "unknown key" };
-    data[key] = desc.value;
-  }
-  return { ok: true, value: data };
+  return { ok: true, value: snap.value };
 }
 
 function ownIndexValues(value, shapeReason) {
@@ -725,6 +803,9 @@ export function checkCap7(table) {
 }
 
 function checkCap7Inner(table) {
+  const snap = snapshotValue(table, 0);
+  if (!snap.ok) return refused(snap.reason, snap.code);
+  table = snap.value;
   const tableKeys = [
     "v", "author", "license", "cap7_is_icann", "public_icann", "public_egress",
     "count", "real_count", "decoy_count", "public_gateway_count", "routed",

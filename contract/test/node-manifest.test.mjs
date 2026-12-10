@@ -51,6 +51,12 @@ test("zero bootstrap addresses are refused", () => {
   assert.equal(checkManifest(broken).reason, "one bootstrap address is needed");
 });
 
+test("cap7_is_icann cannot be turned on", () => {
+  const broken = structuredClone(manifest);
+  broken.cap7_is_icann = true;
+  assert.equal(checkManifest(broken).reason, "public icann and egress stay false");
+});
+
 test("decryption_complete cannot be turned on", () => {
   const broken = structuredClone(manifest);
   broken.decryption_complete = true;

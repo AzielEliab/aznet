@@ -6,7 +6,10 @@ import { acceptFrame, GENESIS, WIRE } from "../lib/spine.mjs";
 import { createHash } from "node:crypto";
 
 test("only boolean true confirms", () => {
-  assert.equal(gateMutation({ scope: "low_risk_write", confirm: true }).ok, true);
+  const allowed = gateMutation({ scope: "low_risk_write", confirm: true });
+  assert.equal(allowed.ok, true);
+  assert.equal(allowed.decryption_complete, false);
+  assert.equal(gateMutation({ scope: "low_risk_write", confirm: true, costIncurring: 1 }).ok, true);
   for (const confirm of ["true", "yes", 1, "1", false, null]) {
     assert.equal(gateMutation({ scope: "high_risk", confirm }).reason, "CONFIRM-REQUIRED");
   }

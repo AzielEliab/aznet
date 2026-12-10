@@ -10,6 +10,7 @@ import {
   sha256Hex,
   signBytes,
   verifyBytes,
+  verifyFrame,
   verifyFrameBytes,
   acceptFrame,
   acceptFrameBytes,
@@ -163,16 +164,12 @@ test("accessors, symbols, and non-enumerable keys are refused, and a proxy is sn
   }).reason, "symbol key refused");
   const target = { ...body };
   const proxy = new Proxy(target, { get: (obj, key, recv) => Reflect.get(obj, key, recv) });
-  const chain = emptyChain();
-  const stored = acceptFrame(chain, proxy, {
+  assert.equal(acceptFrame(emptyChain(), proxy, {
     scope: "low_risk_write",
     confirm: true,
     payload,
     expected_tip: GENESIS,
-  });
-  assert.equal(stored.ok, true, stored.reason);
-  target.dst_handle = "#ZZZZZZZZZZZ";
-  assert.equal(chain.records.packets[stored.frame_hash].dst_handle, b.handle);
+  }).reason, "proxy refused");
 });
 
 function packetBody(src, dst, payload) {
@@ -332,9 +329,12 @@ test("the stored record is taken from the snapshot", () => {
       return Reflect.get(obj, key, recv);
     },
   });
+  assert.equal(acceptFrame(emptyChain(), proxy, allow(payload)).reason, "proxy refused");
+  const plain = { ...body };
   const chain = emptyChain();
-  const stored = acceptFrame(chain, proxy, allow(payload));
+  const stored = acceptFrame(chain, plain, allow(payload));
   assert.equal(stored.ok, true, stored.reason);
+  plain.dst_handle = "#ZZZZZZZZZZZ";
   assert.equal(chain.records.packets[stored.frame_hash].dst_handle, b.handle);
 });
 
@@ -400,6 +400,107 @@ test("toJSON does not replace the snapshotted frame", () => {
   const hidden = { ...body };
   Object.defineProperty(hidden, "extra", { enumerable: true, writable: true, configurable: true, value: undefined });
   assert.equal(acceptFrame(emptyChain(), hidden, allow(payload)).reason, "frame json refused");
+});
+
+test("trailing json, control characters, digit caps, and the depth boundary are refused", () => {
+  assert.throws(
+    () => parseStrictJson('{"a":1} true'),
+    (err) => err instanceof StrictJsonError && err.code === "MALFORMED_JSON",
+  );
+  assert.equal(pythonStrict('{"a":1} true').detail, "MALFORMED_JSON");
+  assert.throws(
+    () => parseStrictJson('{"a":"\u0001"}'),
+    (err) => err instanceof StrictJsonError && err.code === "MALFORMED_JSON",
+  );
+  assert.equal(pythonStrict('{"a":"\\u0001"}').ok, true);
+  assert.throws(
+    () => parseStrictJson(`{"a":"${String.fromCharCode(1)}"}`),
+    (err) => err instanceof StrictJsonError && err.code === "MALFORMED_JSON",
+  );
+  const over = `{"n":${"1" + "0".repeat(4300)}}`;
+  assert.throws(
+    () => parseStrictJson(over),
+    (err) => err instanceof StrictJsonError && err.code === "UNSAFE_INTEGER",
+  );
+  assert.equal(pythonStrict(over).detail, "UNSAFE_INTEGER");
+  const cap = `{"n":${"1" + "0".repeat(4299)}}`;
+  assert.throws(
+    () => parseStrictJson(cap),
+    (err) => err instanceof StrictJsonError && err.code === "UNSAFE_INTEGER",
+  );
+  assert.equal(pythonStrict(cap).detail, "UNSAFE_INTEGER");
+  const nest = (levels) => {
+    let text = "0";
+    for (let i = 0; i < levels; i += 1) text = `{"n":${text}}`;
+    return text;
+  };
+  assert.equal(typeof parseStrictJson(nest(32)), "object");
+  assert.throws(
+    () => parseStrictJson(nest(33)),
+    (err) => err instanceof StrictJsonError && err.code === "JSON_DEPTH",
+  );
+  assert.equal(pythonStrict(nest(32)).ok, true);
+  assert.equal(pythonStrict(nest(33)).detail, "JSON_DEPTH");
+  assert.equal(pythonStrict('{"a":"\\u12"}').detail, "MALFORMED_JSON");
+  assert.equal(pythonStrict('{"a":"\\uD800"}').ok, true);
+  const low = String.fromCharCode(0xdc00);
+  const paired = `{"\\uD800${low}":1,"\u{10000}":2}`;
+  assert.throws(
+    () => parseStrictJson(paired),
+    (err) => err instanceof StrictJsonError && err.code === "DUPLICATE_JSON_KEY",
+  );
+  const pyPair = spawnSync(
+    "python3",
+    [
+      "-c",
+      [
+        "import sys",
+        "sys.path.insert(0, 'contract')",
+        "from strict_json import parse_strict, StrictJsonError",
+        "text = '{\"\\\\uD800' + chr(0xDC00) + '\":1,\"' + chr(0x10000) + '\":2}'",
+        "try:",
+        "    parse_strict(text)",
+        "    print('ok')",
+        "except StrictJsonError as err:",
+        "    print(err.code)",
+      ].join("\n"),
+    ],
+    { encoding: "utf8", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } },
+  );
+  assert.equal(pyPair.status, 0, pyPair.stderr);
+  assert.equal(pyPair.stdout.trim(), "DUPLICATE_JSON_KEY");
+});
+
+test("the snapshot depth cap, a revoked proxy, and a polluted toJSON stay refusals", () => {
+  const { a, b } = pair();
+  const payload = Buffer.from("depth-packet", "utf8");
+  const body = packetBody(a, b, payload);
+  const nest = (levels) => {
+    let node = 0;
+    for (let i = 0; i < levels; i += 1) node = { n: node };
+    return node;
+  };
+  assert.equal(verifyFrame({ ...body, dst_handle: nest(33) }, { payload }).reason, "frame json refused");
+  assert.notEqual(verifyFrame({ ...body, dst_handle: nest(32) }, { payload }).reason, "frame json refused");
+  const { proxy, revoke } = Proxy.revocable(body, {});
+  revoke();
+  assert.equal(verifyFrame(proxy, { payload }).reason, "proxy refused");
+  assert.equal(acceptFrame(emptyChain(), proxy, allow(payload)).reason, "proxy refused");
+  const malformed = { records: { packets: {}, acks: {}, receipts: {} }, tips: null };
+  const atomic = acceptFrameBytes(malformed, canonical(body), allow(payload));
+  assert.equal(atomic.ok, false);
+  assert.equal(atomic.code, "INTERNAL");
+  assert.equal(Object.keys(malformed.records.packets).length, 0);
+  assert.equal(malformed.tips, null);
+  const chain = emptyChain();
+  Object.prototype.toJSON = () => ({ same: true });
+  try {
+    const stored = acceptFrame(chain, body, allow(payload));
+    assert.equal(stored.ok, true, stored.reason);
+    assert.equal(chain.records.packets[stored.frame_hash].dst_handle, b.handle);
+  } finally {
+    delete Object.prototype.toJSON;
+  }
 });
 
 test("python refuses a duplicate key and a document past the depth cap", () => {
