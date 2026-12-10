@@ -38,7 +38,7 @@ Packets chain per `src_handle`. Receipts chain per `handle` (the identity anchor
 
 A repeated `seq` is `sequence replay`. A `prev_hash` that is not the previous frame hash is `prev_hash does not match the previous frame`. An ack that skips or reorders levels is `ack level out of order`. An ack whose `packet_id` is not an accepted frame hash is `packet is not in the chain`. An ack from any other handle is `ack signer is not the destination`.
 
-Tips sit outside the records they guard (`tips` beside `records`). Every accept requires `expected_tip`, the current tip hash, or 64 zero hex when that chain is empty. A mismatch is `expected_tip does not match` and the tip is not rewritten. The node keeps the last good tip and waits (phoenix-WAIT). Repair is a trusted pull of that tip. It is not a neighbor vote. That is the REHEAL rule: own last good tip, or phoenix-WAIT.
+Tips sit outside the records they guard (`tips` beside `records`). Every accept requires `expected_tip`, the current tip hash, or 64 zero hex when that chain is empty. A mismatch is `expected_tip does not match` and the tip is not rewritten. The node keeps the last good tip and waits (phoenix-WAIT). Repair is a trusted pull of that tip. It is not a neighbor vote. That is the REHEAL rule: own last good tip, or phoenix-WAIT. Those sentences are words in this file. There is no wait loop, no trusted pull, and no REHEAL function in this repository. `chain.tips` is a plain object the caller holds, and nothing here stops a later edit of it.
 
 Accepting a frame stores that link and needs [scope-confirm.md](scope-confirm.md). A check that does not store does not.
 
@@ -46,11 +46,7 @@ An ack vector is in [plane-p-ack.vector.json](plane-p-ack.vector.json). `packet_
 
 ## What this checker does not do
 
-The handle is 55 bits of SHA-256. Matching the handle to the public key is not an extra ack authority. The ack check is the destination handle and the packet source. This code does not add a 55-bit authority proof.
-
-`chain.tips` is a plain object on the state the caller holds. Nothing here stops a later edit of that object.
-
-phoenix-WAIT and REHEAL, as written above, are words in this file. There is no wait loop, no trusted pull, and no REHEAL function in this repository.
+The handle is 55 bits of SHA-256. Matching the handle to the public key is not an extra ack authority. The ack check is the destination handle and the packet source. This code does not add a 55-bit authority proof. Frames enter through `parseFrame` and `verifyFrameBytes`, which use the strict JSON parser, then a JSON snapshot. Accessors, symbol keys, and non-enumerable keys are refused. The checker verifies and stores that snapshot.
 
 ## Compatibility
 

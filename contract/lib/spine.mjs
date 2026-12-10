@@ -130,7 +130,7 @@ export class StrictJsonError extends Error {
 export function parseStrictJson(text) {
   const source = String(text);
   let index = 0;
-  const value = parseValue();
+  const value = parseValue(0);
   skip();
   if (index !== source.length) throw new StrictJsonError("MALFORMED_JSON", "trailing json");
   return value;
@@ -139,12 +139,13 @@ export function parseStrictJson(text) {
     while (index < source.length && " \n\r\t".includes(source[index])) index += 1;
   }
 
-  function parseValue() {
+  function parseValue(depth) {
+    if (depth > 32) throw new StrictJsonError("JSON_DEPTH", "json too deep");
     skip();
     if (index >= source.length) throw new StrictJsonError("MALFORMED_JSON", "truncated json");
     const ch = source[index];
-    if (ch === "{") return parseObject();
-    if (ch === "[") return parseArray();
+    if (ch === "{") return parseObject(depth);
+    if (ch === "[") return parseArray(depth);
     if (ch === '"') return parseString();
     if (ch === "t") return literal("true", true);
     if (ch === "f") return literal("false", false);
@@ -183,7 +184,12 @@ export function parseStrictJson(text) {
       }
       while (source[index] >= "0" && source[index] <= "9") index += 1;
     }
-    return JSON.parse(source.slice(start, index));
+    const token = source.slice(start, index);
+    const value = JSON.parse(token);
+    if (!/[.eE]/.test(token) && (!Number.isSafeInteger(value) || (token !== "-0" && String(value) !== token))) {
+      throw new StrictJsonError("UNSAFE_INTEGER", "unsafe integer");
+    }
+    return value;
   }
 
   function parseString() {
@@ -220,7 +226,7 @@ export function parseStrictJson(text) {
     throw new StrictJsonError("MALFORMED_JSON", "truncated json");
   }
 
-  function parseArray() {
+  function parseArray(depth) {
     index += 1;
     const rows = [];
     skip();
@@ -229,7 +235,7 @@ export function parseStrictJson(text) {
       return rows;
     }
     while (true) {
-      rows.push(parseValue());
+      rows.push(parseValue(depth + 1));
       skip();
       if (source[index] === "]") {
         index += 1;
@@ -240,7 +246,7 @@ export function parseStrictJson(text) {
     }
   }
 
-  function parseObject() {
+  function parseObject(depth) {
     index += 1;
     const obj = Object.create(null);
     skip();
@@ -258,7 +264,7 @@ export function parseStrictJson(text) {
       skip();
       if (source[index] !== ":") throw new StrictJsonError("MALFORMED_JSON", "malformed json");
       index += 1;
-      obj[key] = parseValue();
+      obj[key] = parseValue(depth + 1);
       skip();
       if (source[index] === "}") {
         index += 1;
@@ -314,7 +320,81 @@ function signerHandle(frame) {
   return frame.src_handle;
 }
 
+function snapshotFrame(frame) {
+  if (frame === null || typeof frame !== "object" || Array.isArray(frame)) {
+    return { ok: false, reason: "frame must be an object" };
+  }
+  let symbols = [];
+  let names = [];
+  try {
+    symbols = Object.getOwnPropertySymbols(frame);
+    names = Object.getOwnPropertyNames(frame);
+  } catch {
+    return { ok: false, reason: "frame must be an object" };
+  }
+  if (symbols.length > 0) return { ok: false, reason: "symbol key refused" };
+  for (const key of names) {
+    let desc;
+    try {
+      desc = Object.getOwnPropertyDescriptor(frame, key);
+    } catch {
+      return { ok: false, reason: "accessor refused" };
+    }
+    if (!desc || typeof desc.get === "function" || typeof desc.set === "function") {
+      return { ok: false, reason: "accessor refused" };
+    }
+    if (!desc.enumerable) return { ok: false, reason: "non-enumerable key refused" };
+  }
+  let text;
+  try {
+    text = JSON.stringify(frame);
+  } catch {
+    return { ok: false, reason: "frame json refused" };
+  }
+  if (typeof text !== "string") return { ok: false, reason: "frame json refused" };
+  try {
+    return { ok: true, frame: parseStrictJson(text) };
+  } catch (err) {
+    if (err instanceof StrictJsonError && err.code === "DUPLICATE_JSON_KEY") {
+      return { ok: false, reason: "duplicate json key" };
+    }
+    if (err instanceof StrictJsonError && err.code === "UNSAFE_INTEGER") {
+      return { ok: false, reason: "unsafe integer" };
+    }
+    return { ok: false, reason: "frame json refused" };
+  }
+}
+
+export function parseFrame(text) {
+  if (typeof text !== "string" && !Buffer.isBuffer(text)) {
+    throw new StrictJsonError("MALFORMED_JSON", "frame json refused");
+  }
+  const raw = Buffer.isBuffer(text) ? text.toString("utf8") : text;
+  const value = parseStrictJson(raw);
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new StrictJsonError("MALFORMED_JSON", "frame must be an object");
+  }
+  return value;
+}
+
+export function verifyFrameBytes(text, options = {}) {
+  try {
+    return verifyFrame(parseFrame(text), options);
+  } catch (err) {
+    if (err instanceof StrictJsonError) {
+      return refused(err.code === "DUPLICATE_JSON_KEY" ? "duplicate json key" : "frame json refused");
+    }
+    return refused("frame json refused");
+  }
+}
+
 export function verifyFrame(frame, options = {}) {
+  const snap = snapshotFrame(frame);
+  if (!snap.ok) return refused(snap.reason);
+  return verifySnapshot(snap.frame, options);
+}
+
+function verifySnapshot(frame, options = {}) {
   if (!frame || typeof frame !== "object" || Array.isArray(frame)) {
     return refused("frame must be an object");
   }
@@ -418,11 +498,14 @@ function snapshot(chain) {
 }
 
 export function acceptFrame(chain, frame, options = {}) {
+  const snap = snapshotFrame(frame);
+  if (!snap.ok) return refused(snap.reason);
   const before = snapshot(chain);
   const gate = gateMutation(options);
   if (!gate.ok) return gate;
-  const checked = verifyFrame(frame, options);
+  const checked = verifySnapshot(snap.frame, options);
   if (!checked.ok) return checked;
+  frame = snap.frame;
   const handle = signerHandle(frame);
   if (frame.kind === "packet") {
     const tip = chain.tips.packets[handle];
@@ -495,6 +578,18 @@ const CAP7_ORDER = ["azgrid", "azbooth", "azcloak", "azvault", "azshift", "azfla
 const PUBLIC_GATEWAYS = ["azgrid", "azbooth"];
 
 export function checkCap7(table) {
+  const tableKeys = [
+    "v", "author", "license", "cap7_is_icann", "public_icann", "public_egress",
+    "count", "real_count", "decoy_count", "public_gateway_count", "routed",
+    "entries", "per_node_aziel_slots",
+  ];
+  const rowKeys = [
+    "label", "mesh_name", "alias", "kind", "mirrors", "access",
+    "resolves_to_hub", "public_icann", "public_egress", "routed",
+  ];
+  const slotKeys = ["reserved", "reserved_count", "user_claimable", "replaces_decoys", "note"];
+  if (!table || typeof table !== "object" || Array.isArray(table)) return refused("unknown key");
+  if (Object.keys(table).some((key) => !tableKeys.includes(key))) return refused("unknown key");
   if (!table || table.cap7_is_icann !== false) return refused("cap7_is_icann must be false");
   if (table.public_icann !== false || table.public_egress !== false) {
     return refused("public icann and egress stay false");
@@ -514,6 +609,9 @@ export function checkCap7(table) {
   const gateways = rows.filter((row) => row.access === "public_gateway").map((row) => row.label);
   if (gateways.join(",") !== PUBLIC_GATEWAYS.join(",")) return refused("exactly 2 public gateways");
   for (const row of rows) {
+    if (!row || typeof row !== "object" || Object.keys(row).some((key) => !rowKeys.includes(key))) {
+      return refused("unknown key");
+    }
     if (row.resolves_to_hub !== false) return refused("resolves_to_hub must be false");
     if (row.routed !== false) return refused("routed must be false");
     if (row.kind === "decoy" && row.mirrors !== null) return refused("decoy mirror must be null");
@@ -526,7 +624,10 @@ export function checkCap7(table) {
     }
   }
   const slots = table.per_node_aziel_slots;
-  if (!slots || slots.replaces_decoys !== false) return refused("slots must not replace decoys");
+  if (!slots || typeof slots !== "object" || Object.keys(slots).some((key) => !slotKeys.includes(key))) {
+    return refused("unknown key");
+  }
+  if (slots.replaces_decoys !== false) return refused("slots must not replace decoys");
   if ((slots.reserved || []).join(",") !== "ae,corpus,godlock,hdj") return refused("4 reserved slots");
   if (slots.user_claimable !== 3) return refused("3 user-claimable slots");
   return { ok: true, reason: "", decryption_complete: false };
@@ -541,22 +642,27 @@ function labelOk(label) {
 }
 
 function splitName(query) {
-  const text = String(query || "").trim().toLowerCase();
+  if (typeof query !== "string") return { reason: "name refused" };
+  if (query.length === 0 || query !== query.trim()) return { reason: "name refused" };
+  if (/[\u0000-\u001F\u007F\u00A0\uFEFF]/.test(query)) return { reason: "name refused" };
+  if (/[^\x00-\x7F]/.test(query)) return { reason: "name refused" };
+  const text = query.toLowerCase();
   if (!/^[a-z0-9.-]+$/.test(text) || text.startsWith(".") || text.endsWith(".") || text.includes("..")) {
     return { reason: "name refused" };
   }
   const parts = text.split(".");
   if (!parts.every(labelOk)) return { reason: "name refused" };
+  if (parts.some((part) => part.startsWith("xn--"))) return { reason: "name refused" };
   if (parts.length === 1) return { label: parts[0] };
   if (parts.length === 2 && (parts[1] === "az" || parts[1] === "aziel")) return { label: parts[0] };
   return { reason: "name refused" };
 }
 
-function fallbackReceipt(query, prevHash) {
+function fallbackReceipt(label, prevHash) {
   const previous = hex64(prevHash) ? prevHash : GENESIS;
   const four = {
     previous_hash: previous,
-    request: String(query || ""),
+    request: label,
     output: "hub-sites-fraggate",
     event: {
       spec: "AZN-L0-ORDER-1.0",
@@ -576,7 +682,19 @@ function fallbackReceipt(query, prevHash) {
   };
 }
 
-export function resolveL0({ sidenetAvailable, query, paired = false, prevHash = GENESIS }) {
+export function resolveL0(input) {
+  try {
+    return resolveL0Inner(input);
+  } catch {
+    return { ok: false, reason: "name refused", decryption_complete: false };
+  }
+}
+
+function resolveL0Inner(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return { ok: false, reason: "name refused", decryption_complete: false };
+  }
+  const { sidenetAvailable, query, paired = false, prevHash = GENESIS } = input;
   const name = splitName(query);
   if (name.reason) return { ok: false, reason: name.reason, decryption_complete: false };
   if (CAP7_LABELS.has(name.label)) {
@@ -617,7 +735,8 @@ export function resolveL0({ sidenetAvailable, query, paired = false, prevHash = 
     answer_scope: "hub-sites-fraggate",
     reason: "sidenet down or not up yet",
     decryption_complete: false,
-    receipt: fallbackReceipt(query, prevHash),
+    label: name.label,
+    receipt: fallbackReceipt(name.label, prevHash),
   };
 }
 

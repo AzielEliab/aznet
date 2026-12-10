@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { canonical, canonicalBytes, emptyChain, GENESIS, sha256Hex, verifyFrame, acceptFrame } from "../lib/spine.mjs";
+import { canonical, canonicalBytes, emptyChain, GENESIS, parseStrictJson, sha256Hex, verifyFrame, acceptFrame } from "../lib/spine.mjs";
 import { pair, withSig } from "./helpers.mjs";
 
-const vector = JSON.parse(readFileSync(new URL("../plane-p-frame.vector.json", import.meta.url), "utf8"));
+const vector = parseStrictJson(readFileSync(new URL("../plane-p-frame.vector.json", import.meta.url), "utf8"));
 
 test("receipt bytes match the pinned vector and the four-field hash", () => {
   const four = canonicalBytes(vector.receipt_four_field);

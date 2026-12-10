@@ -1,4 +1,4 @@
-# AZN-LOCKSTEP-MIRROR-1.0
+# Local pin check
 
 **Author:** Aziel Eliab
 **License:** Apache-2.0

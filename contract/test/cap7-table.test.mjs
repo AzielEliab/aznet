@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { checkCap7 } from "../lib/spine.mjs";
+import { checkCap7, parseStrictJson } from "../lib/spine.mjs";
 
-const table = JSON.parse(readFileSync(new URL("../cap7-table.json", import.meta.url), "utf8"));
+const table = parseStrictJson(readFileSync(new URL("../cap7-table.json", import.meta.url), "utf8"));
 
 test("cap7 table pins seven names, two gateways, and resolves_to_hub false", () => {
   const result = checkCap7(table);
@@ -49,6 +49,12 @@ test("counts, decoy mirrors, routed, and replaces_decoys are enforced", () => {
   const routed = structuredClone(table);
   routed.routed = true;
   assert.equal(checkCap7(routed).reason, "routed must be false");
+  const rowRouted = structuredClone(table);
+  rowRouted.entries[1].routed = true;
+  assert.equal(checkCap7(rowRouted).reason, "routed must be false");
+  const extra = structuredClone(table);
+  extra.entries[0].surprise = true;
+  assert.equal(checkCap7(extra).reason, "unknown key");
   const slots = structuredClone(table);
   slots.per_node_aziel_slots.replaces_decoys = true;
   assert.equal(checkCap7(slots).reason, "slots must not replace decoys");
