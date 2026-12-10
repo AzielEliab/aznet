@@ -263,23 +263,30 @@ class Ledger:
         return self._append(rec)
 
     def witness(self, witness_hash: str, *, timestamp: str | None = None) -> Receipt:
-        from aznet.witness import expected_witness
+        from aznet.witness import attest_loaded_ui
 
         clock = advise(timestamp)
-        expected = expected_witness()
-        if witness_hash != expected:
-            self.memorial(reason="ui_altered", timestamp=clock["local"])
-            raise WitnessError("UI witness failed. Terminated. Memorial written. Truth Is No Defense — .AZNet — AZ.")
+        try:
+            attested = attest_loaded_ui(witness_hash)
+        except WitnessError:
+            self.memorial(
+                reason="ui_altered",
+                timestamp=clock["local"],
+                note="Loaded UI, launch file, or presented digest mismatched.",
+            )
+            raise WitnessError(
+                "UI witness failed. Terminated. Memorial written. Truth Is No Defense — .AZNet — AZ."
+            )
         rec = Receipt.create(
             event_kind="WITNESS",
             prev_hash=self.tip(),
             timestamp=clock["local"],
-            witness_hash=witness_hash,
+            witness_hash=attested,
             pair_status=self.pair_status(),
             unlock_status=self.unlock_status(),
             staticclock=clock["stamp"],
             zone=clock["zone"],
-            note="UI witness intact.",
+            note="AZnet UI template and launch file match their pins.",
         )
         return self._append(rec)
 

@@ -645,7 +645,7 @@ async function doWitness(body) {
     unlock_status: unlockStatus(ledger),
     staticclock: clock.stamp,
     zone: clock.zone,
-    note: "UI witness intact.",
+    note: "Section-list digest matched. Page bytes were not measured.",
   });
   return wrap("witness", rec, [...ledger, rec], { witness_hash: expected });
 }
@@ -943,7 +943,15 @@ export async function handleRuntimeApi(request, url, env) {
     if ((path === "/v1/garden" || path === "/v1/garden_list") && request.method === "GET") return json(await gardenView());
     if (path === "/v1/time" && request.method === "GET") return json(await advise());
     if (path === "/v1/witness" && request.method === "GET") {
-      return json({ marker: MARKER, spec: SPEC, sections: WITNESS_SECTIONS, witness_hash: await witnessDigest() });
+      return json({
+        product: "AZnet",
+        marker: MARKER,
+        spec: SPEC,
+        sections: WITNESS_SECTIONS,
+        witness_hash: await witnessDigest(),
+        attests: "SHA-256 of the marker, the section ids, and the spec.",
+        does_not_attest: "the homepage bytes this Worker served, or a signature",
+      });
     }
     if (path === "/v1/pair_status" && request.method === "GET") return json(await doPairStatus({}, "GET"));
     async function readBody() {

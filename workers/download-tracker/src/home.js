@@ -609,7 +609,7 @@ export function renderHome(stats) {
       $("btn-memorial").onclick = function () { run(function () { return api("/v1/memorial_append", { reason: $("reason").value }); }, "Memorial written. Non-actionable."); };
       $("btn-memorial-list").onclick = function () { run(function () { return api("/v1/memorial_list", {}); }, "Memorial list."); };
       $("btn-withdraw").onclick = function () { run(function () { return api("/v1/withdraw", {}); }, "Withdrawn. Silence as security."); };
-      $("btn-witness").onclick = function () { run(function () { return api("/v1/witness", { witness_hash: witnessHash }); }, "UI witness intact."); };
+      $("btn-witness").onclick = function () { run(function () { return api("/v1/witness", { witness_hash: witnessHash }); }, "Section-list digest matched. Page bytes were not measured."); };
       fetch("/v1/garden_list").then(function (r) { return r.json(); }).then(function (g) {
         var box = $("rolodex");
         box.textContent = "";
