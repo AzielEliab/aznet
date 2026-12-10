@@ -15,7 +15,7 @@ import {
   verifyFrame,
   WIRE,
 } from "../lib/spine.mjs";
-import { pair, signed } from "./helpers.mjs";
+import { pair, withSig } from "./helpers.mjs";
 
 const vector = JSON.parse(readFileSync(new URL("../plane-p-frame.vector.json", import.meta.url), "utf8"));
 const ALLOW = { scope: "low_risk_write", confirm: true };
@@ -29,7 +29,7 @@ function generated() {
 }
 
 function packet(src, dst, seq, prev, payload) {
-  return signed(src.privateKey, {
+  return withSig(src.privateKey, {
     v: WIRE,
     kind: "packet",
     src_handle: src.handle,
@@ -62,7 +62,7 @@ test("a generated key accepts one frame and refuses the five bad cases", () => {
   const payload = Buffer.from("generated-packet", "utf8");
   const frame = packet(src, dst, 1, GENESIS, payload);
   const chain = emptyChain();
-  const ok = acceptFrame(chain, frame, { ...ALLOW, payload });
+  const ok = acceptFrame(chain, frame, { ...ALLOW, payload, expected_tip: GENESIS });
   assert.equal(ok.ok, true, ok.reason);
   assert.equal(ok.decryption_complete, false);
 
@@ -75,51 +75,123 @@ test("a generated key accepts one frame and refuses the five bad cases", () => {
   const mismatch = { ...frame, public_key: dst.publicKey };
   assert.equal(verifyFrame(mismatch, { payload }).reason, "handle does not match the public key");
 
-  const replay = acceptFrame(chain, frame, { ...ALLOW, payload });
+  const replay = acceptFrame(chain, frame, { ...ALLOW, payload, expected_tip: ok.frame_hash });
   assert.equal(replay.reason, "sequence replay");
 
   const broken = packet(src, dst, 2, "11".repeat(32), payload);
-  assert.equal(acceptFrame(chain, broken, { ...ALLOW, payload }).reason, "prev_hash does not match the previous frame");
+  assert.equal(
+    acceptFrame(chain, broken, { ...ALLOW, payload, expected_tip: ok.frame_hash }).reason,
+    "prev_hash does not match the previous frame",
+  );
 });
 
-test("ack levels arrive received, then verified, then stored", () => {
+test("the first frame must use the genesis prev, uppercase hex is refused, and src cannot equal dst", () => {
   const src = generated();
-  const dst = generated();
-  const payload = Buffer.from("ack-packet", "utf8");
-  const payloadHash = createHash("sha256").update(payload).digest("hex");
-  const packetId = payloadHash;
-  const chain = emptyChain();
-  const early = signed(dst.privateKey, {
+  const payload = Buffer.from("edge", "utf8");
+  const badPrev = packet(src, generated(), 1, "11".repeat(32), payload);
+  assert.equal(
+    acceptFrame(emptyChain(), badPrev, { ...ALLOW, payload, expected_tip: GENESIS }).reason,
+    "prev_hash does not match the previous frame",
+  );
+  const upper = packet(src, generated(), 1, GENESIS, payload);
+  upper.payload_hash = "ab".repeat(32).toUpperCase();
+  assert.equal(verifyFrame(upper, { payload }).reason, "hash must be 64 lowercase hex");
+  const same = withSig(src.privateKey, {
     v: WIRE,
-    kind: "ack",
-    src_handle: dst.handle,
+    kind: "packet",
+    src_handle: src.handle,
     dst_handle: src.handle,
     seq: 1,
     prev_hash: GENESIS,
+    payload_hash: createHash("sha256").update(payload).digest("hex"),
+    public_key: src.publicKey,
+  });
+  assert.equal(verifyFrame(same, { payload }).reason, "source and destination are the same handle");
+  const huge = packet(src, generated(), 2 ** 53, GENESIS, payload);
+  assert.equal(verifyFrame(huge, { payload }).reason, "sequence must start at 1");
+});
+
+function ack(signer, to, seq, prev, payloadHash, packetId, ackLevel) {
+  return withSig(signer.privateKey, {
+    v: WIRE,
+    kind: "ack",
+    src_handle: signer.handle,
+    dst_handle: to.handle,
+    seq,
+    prev_hash: prev,
     payload_hash: payloadHash,
     packet_id: packetId,
-    ack_level: "stored",
-    public_key: dst.publicKey,
+    ack_level: ackLevel,
+    public_key: signer.publicKey,
   });
-  assert.equal(acceptFrame(chain, early, { ...ALLOW, payload }).reason, "ack level out of order");
+}
+
+test("acks bind to the destination signer and an accepted packet", () => {
+  const src = generated();
+  const dst = generated();
+  const other = generated();
+  const payload = Buffer.from("ack-packet", "utf8");
+  const payloadHash = createHash("sha256").update(payload).digest("hex");
+  const chain = emptyChain();
+  const opened = acceptFrame(chain, packet(src, dst, 1, GENESIS, payload), {
+    ...ALLOW,
+    payload,
+    expected_tip: GENESIS,
+  });
+  assert.equal(opened.ok, true, opened.reason);
+  const packetId = opened.frame_hash;
+  assert.equal(chain.records.packets[packetId].dst_handle, dst.handle);
+  assert.equal(chain.tips.packets[src.handle].hash, packetId);
+  assert.equal(Object.hasOwn(chain.records.packets[packetId], "tip"), false);
+
+  const unknown = ack(dst, src, 1, GENESIS, payloadHash, "ab".repeat(32), "received");
+  assert.equal(
+    acceptFrame(chain, unknown, { ...ALLOW, payload, expected_tip: GENESIS }).reason,
+    "packet is not in the chain",
+  );
+
+  const stranger = ack(other, src, 1, GENESIS, payloadHash, packetId, "received");
+  assert.equal(
+    acceptFrame(chain, stranger, { ...ALLOW, payload, expected_tip: GENESIS }).reason,
+    "ack signer is not the destination",
+  );
+  assert.equal(Object.keys(chain.records.acks).length, 0);
+
+  const skipped = ack(dst, src, 1, GENESIS, payloadHash, packetId, "stored");
+  assert.equal(
+    acceptFrame(chain, skipped, { ...ALLOW, payload, expected_tip: GENESIS }).reason,
+    "ack level out of order",
+  );
 
   let prev = GENESIS;
+  let tip = GENESIS;
   for (const [index, ackLevel] of ["received", "verified", "stored"].entries()) {
-    const frame = signed(dst.privateKey, {
-      v: WIRE,
-      kind: "ack",
-      src_handle: dst.handle,
-      dst_handle: src.handle,
-      seq: index + 1,
-      prev_hash: prev,
-      payload_hash: payloadHash,
-      packet_id: packetId,
-      ack_level: ackLevel,
-      public_key: dst.publicKey,
-    });
-    const result = acceptFrame(chain, frame, { ...ALLOW, payload });
+    const frame = ack(dst, src, index + 1, prev, payloadHash, packetId, ackLevel);
+    const result = acceptFrame(chain, frame, { ...ALLOW, payload, expected_tip: tip });
     assert.equal(result.ok, true, result.reason);
     prev = result.frame_hash;
+    tip = result.frame_hash;
   }
-  assert.deepEqual(chain.acks[packetId].levels, ["received", "verified", "stored"]);
+  const key = `${packetId}\n${dst.handle}`;
+  assert.deepEqual(chain.records.acks[key].levels, ["received", "verified", "stored"]);
+  assert.equal(chain.tips.acks[key].hash, tip);
+  assert.equal(Object.keys(chain.tips.acks).length, 1);
+
+  const fresh = emptyChain();
+  const again = acceptFrame(fresh, packet(src, dst, 1, GENESIS, payload), {
+    ...ALLOW,
+    payload,
+    expected_tip: GENESIS,
+  });
+  const first = acceptFrame(fresh, ack(dst, src, 1, GENESIS, payloadHash, again.frame_hash, "received"), {
+    ...ALLOW,
+    payload,
+    expected_tip: GENESIS,
+  });
+  assert.equal(first.ok, true, first.reason);
+  const jump = ack(dst, src, 2, GENESIS, payloadHash, again.frame_hash, "stored");
+  assert.equal(
+    acceptFrame(fresh, jump, { ...ALLOW, payload, expected_tip: first.frame_hash }).reason,
+    "ack level out of order",
+  );
 });

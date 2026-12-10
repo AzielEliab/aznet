@@ -1,6 +1,6 @@
 import { canonicalBytes, keyFromSeed, signBytes } from "../lib/spine.mjs";
 
-export function signed(privateKey, body) {
+export function withSig(privateKey, body) {
   return { ...body, sig: signBytes(privateKey, canonicalBytes(body)) };
 }
 

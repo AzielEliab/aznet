@@ -10,7 +10,7 @@ Anchor statement from that section: `{ v, handle, public_key, seq, prev, receipt
 
 ## Spine fields
 
-The signed object (sig excluded) is:
+The object covered by `sig` (`sig` itself excluded) is:
 
 | Field | Role |
 | --- | --- |
@@ -19,11 +19,11 @@ The signed object (sig excluded) is:
 | `handle` | Signer. Must match the Ed25519 public key. |
 | `public_key` | Raw key, unpadded base64url. |
 | `seq` | Per-handle integer, starting at 1. |
-| `prev_hash` | Previous receipt hash on that handle, or 64 zero hex. The anchor calls this `prev`. |
+| `prev_hash` | Previous frame hash on that handle (SHA-256 of the canonical bytes with `sig` removed), or 64 zero hex. The anchor calls this `prev`. It is not `receipt_hash`. |
 | `payload_hash` | SHA-256 of the packet bytes. Those bytes are not a field. |
-| `receipt_hash` | The four-field hash. It is not `payload_hash`. |
+| `receipt_hash` | The four-field hash. The checker recomputes it from `{ previous_hash, request, output, event }`. It is not `payload_hash` and it is not the chain link. |
 
-`sig` is Ed25519 over the canonical unsigned object. The chain is hash-linked, sealed, and tamper-evident.
+`sig` is Ed25519 over those canonical bytes. The chain is hash-linked, sealed, and tamper-evident.
 
 `payload_hash` is the hop-receipt field of that name (`qnsd/lan/receipts.py` lines 16–31 at qnm-node `73c442fec0b106008f905777e62b9d7c8df6ec6a`). Hop receipts chain `prev` per `packet_id` (`prev_for`, lines 63–68 and 107). This receipt follows the identity anchor instead: one sequence per handle. Those two chains are not the same bytes.
 

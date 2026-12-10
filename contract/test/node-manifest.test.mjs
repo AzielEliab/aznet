@@ -39,6 +39,18 @@ test("zero bootstrap addresses are refused", () => {
   assert.equal(checkManifest(broken).reason, "one bootstrap address is needed");
 });
 
+test("decryption_complete cannot be turned on", () => {
+  const broken = structuredClone(manifest);
+  broken.decryption_complete = true;
+  assert.equal(checkManifest(broken).reason, "decryption_complete stays false");
+});
+
+test("paid satellite other than HELD is refused", () => {
+  const broken = structuredClone(manifest);
+  broken.paid_satellite = "OPEN";
+  assert.equal(checkManifest(broken).reason, "paid satellite stays HELD");
+});
+
 test("a handle that does not match the key is refused", () => {
   const broken = structuredClone(manifest);
   broken.handle = "#D8W07NFGB68";

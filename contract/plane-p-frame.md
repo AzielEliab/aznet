@@ -3,7 +3,7 @@
 **Author:** Aziel Eliab
 **License:** Apache-2.0
 
-This contract pins one wire: `AZN-SPINE-FRAME-1.0`. It is a cleartext, Ed25519-signed, hash-linked frame. Kinds are `packet`, `ack`, and `receipt`. It is not `AZRT-SEALED-FRAME-1.0` and it is not `FED-MESH-ENVELOPE-2`. Those two are different wires. The runtime vector file says so, and this contract does not claim otherwise.
+This contract pins one wire: `AZN-SPINE-FRAME-1.0`. It is a cleartext hash-linked frame with an Ed25519 signature. Kinds are `packet`, `ack`, and `receipt`. It is not `AZRT-SEALED-FRAME-1.0` and it is not `FED-MESH-ENVELOPE-2`. Those two are different wires. The runtime vector file says so, and this contract does not claim otherwise.
 
 ## Bytes
 
@@ -23,16 +23,22 @@ The pinned string, its SHA-256 `117a3f130a23d1d10a1e8332a1bd3af66b3d3c28de2e9dd4
 
 Copied from qnm-node, not renamed:
 
-- `ACK_LEVELS = ("received", "verified", "stored")` at `qnsd/lan/contract.py` line 54.
+- `ACK_LEVELS = ("received", "verified", "stored")` at `qnsd/lan/contract.py` line 44.
 - Order check `require_ack_level` at `qnsd/lan/session.py` lines 201–209.
-- The signed ack is `kind: delivery-ack` with `level`, `from_handle`, `to_handle`, `prev`, `packet_id`, `payload_hash`, `public_key`, and `sig` at `qnsd/lan/session.py` lines 684–699.
+- The ack object is `kind: delivery-ack` with `level`, `from_handle`, `to_handle`, `prev`, `packet_id`, `payload_hash`, `public_key`, and `sig` at `qnsd/lan/session.py` lines 684–699.
 - `prev` and `sig` on the stored hop receipt are `qnsd/lan/receipts.py` lines 23, 26, and 107. `sign_document` signs the object without `sig` (`qnsd/lan/sign.py` lines 16–19).
 
 On this wire the ack kind is `ack`. `ack_level received`, then `ack_level verified`, then `ack_level stored`. `from_handle` is `src_handle`. `to_handle` is `dst_handle`. `level` is `ack_level`. `prev` is `prev_hash`. The first ack uses 64 zero hex. Each later ack uses the previous ack hash. `seq` starts at 1 for `received`. qnm's delivery-ack has no `seq`; it is added here so a repeated ack is a sequence replay.
 
 ## Chains
 
-Packets chain per `src_handle`. Receipts chain per `handle` (the identity anchor). Acks chain per `packet_id`. A repeated `seq` is `sequence replay`. A `prev_hash` that is not the previous frame is `prev_hash does not match the previous frame`. An ack that skips a level is `ack level out of order`.
+Packets chain per `src_handle`. Receipts chain per `handle` (the identity anchor). An ack ladder is keyed by `(packet_id, signer)`. `packet_id` is the frame hash of a packet already in the chain. The signer (`src_handle`) must be that packet's `dst_handle`. Another signer cannot open or extend that ladder.
+
+`prev_hash` is always the previous frame hash: SHA-256 of the canonical bytes with `sig` removed. It is not `receipt_hash`. `receipt_hash` is only the four-field hash, and the checker recomputes it from the four-field object.
+
+A repeated `seq` is `sequence replay`. A `prev_hash` that is not the previous frame hash is `prev_hash does not match the previous frame`. An ack that skips or reorders levels is `ack level out of order`. An ack whose `packet_id` is not an accepted frame hash is `packet is not in the chain`. An ack from any other handle is `ack signer is not the destination`.
+
+Tips sit outside the records they guard (`tips` beside `records`). Every accept requires `expected_tip`, the current tip hash, or 64 zero hex when that chain is empty. A mismatch is `expected_tip does not match` and the tip is not rewritten. The node keeps the last good tip and waits (phoenix-WAIT). Repair is a trusted pull of that tip. It is not a neighbor vote. That is the REHEAL rule: own last good tip, or phoenix-WAIT.
 
 Accepting a frame stores that link and needs [scope-confirm.md](scope-confirm.md). A check that does not store does not.
 
@@ -41,8 +47,8 @@ Accepting a frame stores that link and needs [scope-confirm.md](scope-confirm.md
 | Field | AZRT-SEALED-FRAME-1.0 (runtime pull 390, vector `qnm-node/sealed-frame-vectors.json`) | FED-MESH-ENVELOPE-2 (`qnm/fedmesh/wire.py` `MSG_FIELDS` lines 77–89, AAD lines 458–472) | AZN-SPINE-FRAME-1.0 |
 | --- | --- | --- | --- |
 | Endpoints | `from`, `to` (`#` handles). No `prev`. | `handle` and `to`. AAD uses `sender` and `recipient`. | `src_handle`, `dst_handle`. Same handles, different names. |
-| `seq` | Yes, on the header and in the AAD. | Yes, in the signed object and in the AAD. | Yes. |
-| Previous hash | Absent. The vector's `wire_relation.wire_identical` is false. | `prev` on the signed object. Not in the AAD. | `prev_hash`. Added on the cleartext frame because the sealed-frame vector has none. |
+| `seq` | Yes, on the header and in the AAD. | Yes, in the object covered by `sig` and in the AAD. | Yes. |
+| Previous hash | Absent. The vector's `wire_relation.wire_identical` is false. | `prev` on the object covered by `sig`. Not in the AAD. | `prev_hash`, the previous frame hash. Added on the cleartext frame because the sealed-frame vector has none. Not `receipt_hash`. |
 | Payload | AES-GCM ciphertext. Header is AAD at version 2. | `ciphertext`, `nonce`, `eph_public_key`. AAD binds sender, recipient, seq, type, version. | `payload_hash` only. No ciphertext. |
 | Signature | Not an Ed25519 field on the vector. The box is X25519 and AES-GCM. | `sig` over the sorted object without `sig`. | `sig`, same Ed25519 rule as `sign_document`. |
 | Ack | Not in the vector. | Not an envelope field. | `ack_level` `received`, `verified`, `stored`, from the LAN session. |

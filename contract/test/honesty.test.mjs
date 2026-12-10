@@ -17,7 +17,7 @@ function files(dir) {
 }
 
 test("contract text avoids the banned status words", () => {
-  const banned = ["li" + "ve", "immut" + "able"];
+  const banned = ["li" + "ve", "immut" + "able", "sign" + "ed"];
   const hits = [];
   for (const path of files(root)) {
     const text = readFileSync(path, "utf8");

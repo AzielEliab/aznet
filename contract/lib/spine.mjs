@@ -164,7 +164,7 @@ export function verifyFrame(frame, options = {}) {
   if (typeof frame.sig !== "string" || !sameFields(frame, fields)) {
     return refused("frame fields refused");
   }
-  if (!Number.isInteger(frame.seq) || frame.seq < 1) return refused("sequence must start at 1");
+  if (!Number.isSafeInteger(frame.seq) || frame.seq < 1) return refused("sequence must start at 1");
   if (!hex64(frame.prev_hash) || !hex64(frame.payload_hash)) return refused("hash must be 64 lowercase hex");
   if (frame.kind === "receipt" && !hex64(frame.receipt_hash)) return refused("receipt_hash must be 64 lowercase hex");
   if (frame.kind === "ack") {
@@ -180,6 +180,11 @@ export function verifyFrame(frame, options = {}) {
   if (frame.kind !== "receipt" && frame.src_handle === frame.dst_handle) {
     return refused("source and destination are the same handle");
   }
+  if (frame.kind === "receipt") {
+    const recomputed = fourFieldHash(options.fourField);
+    if (!recomputed) return refused("four-field object is required");
+    if (recomputed !== frame.receipt_hash) return refused("receipt_hash does not match the four-field hash");
+  }
   const message = canonicalBytes(unsigned(frame));
   if (!verifyBytes(raw, message, frame.sig)) return refused("signature does not verify");
   if (options.payload !== undefined) {
@@ -194,8 +199,35 @@ export function verifyFrame(frame, options = {}) {
   };
 }
 
+export function fourFieldHash(four) {
+  if (!four || typeof four !== "object" || Array.isArray(four)) return null;
+  try {
+    return sha256Hex(canonicalBytes(four));
+  } catch {
+    return null;
+  }
+}
+
 export function emptyChain() {
-  return { packets: {}, acks: {}, receipts: {} };
+  return {
+    records: { packets: {}, acks: {}, receipts: {} },
+    tips: { packets: {}, acks: {}, receipts: {} },
+  };
+}
+
+function ackKey(packetId, signer) {
+  return `${packetId}\n${signer}`;
+}
+
+function tipOf(tip) {
+  return tip ? tip.hash : GENESIS;
+}
+
+function requireExpected(options, actual) {
+  if (!Object.hasOwn(options, "expected_tip")) return refused("expected_tip is required");
+  if (!hex64(options.expected_tip)) return refused("expected_tip must be 64 lowercase hex");
+  if (options.expected_tip !== actual) return refused("expected_tip does not match");
+  return null;
 }
 
 export function gateMutation({ scope, confirm, costIncurring = false }) {
@@ -217,18 +249,44 @@ export function acceptFrame(chain, frame, options = {}) {
   if (!checked.ok) return checked;
   const handle = signerHandle(frame);
   if (frame.kind === "packet") {
-    const tip = chain.packets[handle];
+    const tip = chain.tips.packets[handle];
+    const expected = requireExpected(options, tipOf(tip));
+    if (expected) return expected;
     const refusal = linkRefusal(tip, frame.seq, frame.prev_hash);
     if (refusal) return refusal;
-    chain.packets[handle] = { seq: frame.seq, hash: checked.frame_hash };
+    chain.records.packets[checked.frame_hash] = {
+      src_handle: frame.src_handle,
+      dst_handle: frame.dst_handle,
+      payload_hash: frame.payload_hash,
+      seq: frame.seq,
+      prev_hash: frame.prev_hash,
+      frame_hash: checked.frame_hash,
+    };
+    chain.tips.packets[handle] = { seq: frame.seq, hash: checked.frame_hash };
   } else if (frame.kind === "receipt") {
-    const tip = chain.receipts[handle];
+    const tip = chain.tips.receipts[handle];
+    const expected = requireExpected(options, tipOf(tip));
+    if (expected) return expected;
     const refusal = linkRefusal(tip, frame.seq, frame.prev_hash);
     if (refusal) return refusal;
-    chain.receipts[handle] = { seq: frame.seq, hash: checked.frame_hash };
+    chain.records.receipts[handle] = {
+      seq: frame.seq,
+      prev_hash: frame.prev_hash,
+      receipt_hash: frame.receipt_hash,
+      frame_hash: checked.frame_hash,
+    };
+    chain.tips.receipts[handle] = { seq: frame.seq, hash: checked.frame_hash };
   } else {
-    const tip = chain.acks[frame.packet_id];
-    const seen = tip ? tip.levels : [];
+    const packet = chain.records.packets[frame.packet_id];
+    if (!packet || packet.frame_hash !== frame.packet_id) return refused("packet is not in the chain");
+    if (handle !== packet.dst_handle) return refused("ack signer is not the destination");
+    if (frame.payload_hash !== packet.payload_hash) return refused("payload does not match payload_hash");
+    const key = ackKey(frame.packet_id, handle);
+    const tip = chain.tips.acks[key];
+    const record = chain.records.acks[key];
+    const seen = record ? record.levels : [];
+    const expected = requireExpected(options, tipOf(tip));
+    if (expected) return expected;
     if (tip && frame.seq === tip.seq) return refused("sequence replay");
     if (seen.length >= ACK_LEVELS.length || ACK_LEVELS[seen.length] !== frame.ack_level) {
       return refused("ack level out of order");
@@ -237,11 +295,8 @@ export function acceptFrame(chain, frame, options = {}) {
     if (frame.seq !== seen.length + 1 || frame.prev_hash !== prev) {
       return refused("prev_hash does not match the previous frame");
     }
-    chain.acks[frame.packet_id] = {
-      levels: [...seen, frame.ack_level],
-      hash: checked.frame_hash,
-      seq: frame.seq,
-    };
+    chain.records.acks[key] = { levels: [...seen, frame.ack_level] };
+    chain.tips.acks[key] = { seq: frame.seq, hash: checked.frame_hash };
   }
   if (snapshot(chain) === before) return refused("sequence replay");
   return { ok: true, reason: "", frame_hash: checked.frame_hash, decryption_complete: false };
@@ -295,19 +350,66 @@ export function checkCap7(table) {
 }
 
 const CAP7_LABELS = new Set(CAP7_ORDER);
+const CAP7_DECOY_LABELS = new Set(CAP7_DECOY);
+const CAP7_PAIRING = new Set(["azcloak", "azvault", "azshift", "azflag", "azstandby"]);
 
-export function resolveL0({ sidenetAvailable, query }) {
-  const label = String(query || "").trim().toLowerCase().replace(/\.aziel$/, "").replace(/\.az$/, "");
-  if (CAP7_LABELS.has(label)) {
-    return {
+function splitName(query) {
+  const text = String(query || "").trim().toLowerCase();
+  if (!text || text.startsWith(".") || text.endsWith(".") || text.includes("..")) {
+    return { reason: "name refused" };
+  }
+  const parts = text.split(".");
+  if (parts.some((part) => part.length === 0)) return { reason: "name refused" };
+  if (parts.length === 1) return { label: parts[0] };
+  if (parts.length === 2 && (parts[1] === "az" || parts[1] === "aziel")) return { label: parts[0] };
+  return { reason: "name refused" };
+}
+
+function fallbackReceipt(query, prevHash) {
+  const previous = hex64(prevHash) ? prevHash : GENESIS;
+  const four = {
+    previous_hash: previous,
+    request: String(query || ""),
+    output: "hub-sites-fraggate",
+    event: {
+      spec: "AZN-L0-ORDER-1.0",
+      surface: "l0",
+      method: "RESOLVE",
+      path: "hub-sites-fraggate",
+      status: "fallback",
+      tool: "absent",
+    },
+  };
+  return {
+    kind: "l0-fallback",
+    path: "hub-sites-fraggate",
+    prev_hash: previous,
+    receipt_hash: sha256Hex(canonicalBytes(four)),
+    four_field: four,
+  };
+}
+
+export function resolveL0({ sidenetAvailable, query, paired = false, prevHash = GENESIS }) {
+  const name = splitName(query);
+  if (name.reason) return { ok: false, reason: name.reason, decryption_complete: false };
+  if (CAP7_LABELS.has(name.label)) {
+    const decoy = CAP7_DECOY_LABELS.has(name.label);
+    const pairingRequired = CAP7_PAIRING.has(name.label);
+    const answer = {
       ok: true,
       order: "cap7",
       path: "cap7",
       used_fallback: false,
-      resolves_to_hub: false,
-      reason: "cap-7 names do not fall back to hub sites",
+      cap7_resolves_to_hub: false,
+      decoy,
+      pairing_required: pairingRequired,
+      reason: "",
       decryption_complete: false,
     };
+    if (pairingRequired && paired !== true) {
+      return { ...answer, ok: false, reason: "pairing and azbrowser flag required" };
+    }
+    return answer;
   }
   if (sidenetAvailable === true) {
     return {
@@ -315,7 +417,7 @@ export function resolveL0({ sidenetAvailable, query }) {
       order: 1,
       path: "aznet-sidenet",
       used_fallback: false,
-      resolves_to_hub: false,
+      answer_scope: "aznet-sidenet",
       reason: "",
       decryption_complete: false,
     };
@@ -325,9 +427,10 @@ export function resolveL0({ sidenetAvailable, query }) {
     order: 2,
     path: "hub-sites-fraggate",
     used_fallback: true,
-    resolves_to_hub: false,
+    answer_scope: "hub-sites-fraggate",
     reason: "sidenet down or not up yet",
     decryption_complete: false,
+    receipt: fallbackReceipt(query, prevHash),
   };
 }
 

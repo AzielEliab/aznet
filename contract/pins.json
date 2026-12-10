@@ -30,97 +30,97 @@
   "features": [
     {
       "id": "spine-wire",
-      "status": "native",
+      "status": "required",
       "marker": "AZN-SPINE-FRAME-1.0",
       "repo": "AzielEliab/aznet"
     },
     {
       "id": "node-manifest",
-      "status": "native",
+      "status": "required",
       "marker": "AZN-NODE-MANIFEST-1.0",
       "repo": "AzielEliab/aznet"
     },
     {
       "id": "identity-anchor",
-      "status": "native",
+      "status": "required",
       "marker": "ACT-RECEIPT-1.1",
       "repo": "AzielEliab/aznet"
     },
     {
       "id": "ack-received",
-      "status": "native",
+      "status": "required",
       "marker": "ack_level received",
       "repo": "AzielEliab/aznet"
     },
     {
       "id": "ack-verified",
-      "status": "native",
+      "status": "required",
       "marker": "ack_level verified",
       "repo": "AzielEliab/aznet"
     },
     {
       "id": "ack-stored",
-      "status": "native",
+      "status": "required",
       "marker": "ack_level stored",
       "repo": "AzielEliab/aznet"
     },
     {
       "id": "prev-hash",
-      "status": "native",
+      "status": "required",
       "marker": "prev_hash",
       "repo": "AzielEliab/aznet"
     },
     {
       "id": "cap7-not-icann",
-      "status": "native",
+      "status": "required",
       "marker": "cap7_is_icann",
       "repo": "AzielEliab/aznet"
     },
     {
       "id": "resolves-to-hub-false",
-      "status": "native",
+      "status": "required",
       "marker": "resolves_to_hub",
       "repo": "AzielEliab/aznet"
     },
     {
       "id": "confirm-required",
-      "status": "native",
+      "status": "required",
       "marker": "CONFIRM-REQUIRED",
       "repo": "AzielEliab/aznet"
     },
     {
       "id": "decryption-complete-false",
-      "status": "native",
+      "status": "required",
       "marker": "decryption_complete",
       "repo": "AzielEliab/aznet"
     },
     {
       "id": "bootstrap-one",
-      "status": "native",
+      "status": "required",
       "marker": "one bootstrap address",
       "repo": "AzielEliab/aznet"
     },
     {
       "id": "satellite-held",
-      "status": "native",
+      "status": "required",
       "marker": "paid satellite stays HELD",
       "repo": "AzielEliab/aznet"
     },
     {
       "id": "lockstep-approach",
-      "status": "native",
+      "status": "required",
       "marker": "AZ-LOCKSTEP-1.0",
       "repo": "AzielEliab/aznet"
     },
     {
       "id": "envelope-v2-cite",
-      "status": "native",
+      "status": "required",
       "marker": "FED-MESH-ENVELOPE-2",
       "repo": "AzielEliab/aznet"
     },
     {
       "id": "sealed-frame-cite",
-      "status": "native",
+      "status": "required",
       "marker": "AZRT-SEALED-FRAME-1.0",
       "repo": "AzielEliab/aznet"
     },
@@ -148,5 +148,30 @@
       "repo": "AzielEliab/miragegrid",
       "note": "docs/CAP7-SHUFFLE-1.0.md and miragegrid/cap7_shuffle.py site_record line 431 still set resolves_to_hub from real. This contract pins false and does not edit those files."
     }
-  ]
+  ],
+  "files": {
+    "README.md": "2776a2b51a84f9e9a5ed35f30f63e218fdc7445dc7822ad446718e83418bcb8f",
+    "cap7-table.json": "dbf84b7ec0601f972dff207bdd3481327a4fef05ef45029db3001596b5410c83",
+    "cap7-table.md": "22220b2c53d879086a7c1bdeeb45a52765b214a7c5c6b66308595110401395d3",
+    "cap7-table.schema.json": "b1df805b90f0022080fdb051396ddcc0666b397996646c18f75b9aa05caf6c71",
+    "drift-check.md": "877885dfb80b9e4231bd4890ac370690d18118063b1c3e16b5e08434846bc6f7",
+    "drift-check.mjs": "e8b395acf236049a1d334c0defaf453a52bf21b24e986d9f9c78eff2515359b1",
+    "l0-resolution.json": "3125e21423dea9eb0eae090eef7b4e0cf0b4200e190eed636d2fd7989e1c88fd",
+    "l0-resolution.md": "b37a718cb3e41a172ee6f934c8b15015628573ee6b009fa2ee0c6a65d5dff08a",
+    "l0-resolution.schema.json": "b035f30ef1b8f8a77ba257f2f04b7c92610e1b9b388261e275e8422ef7a04cce",
+    "lib/spine.mjs": "a49c2666c9eba1f7f1e56989f57f4df09820e4079152aff1b6a1fd147edbe151",
+    "node-manifest.example.json": "a2f32f9395519e8e3662334bf16eb7fb67120b57c7f3a02f7872905e8c851522",
+    "node-manifest.md": "51a0cb37779e379de150c5cf865e53288ab5cc9e4ea645b95bf8f55521637838",
+    "node-manifest.schema.json": "6d86c06e833e9cb349da3d99eb9f756a8903ffed3ff935450e1df5edd2f8a287",
+    "package.json": "c133e4e9aec2f563ff1e9f7ed88687aca0d395b773d70fde31fdf44cdab7c290",
+    "plane-p-ack.schema.json": "23a2c3c75e03336e6da7c7dbb19b4bae4c79cdc9fa3e24b52ae923609a6b9c5c",
+    "plane-p-frame.md": "3870af7a4a073b0aaacd77d73daf16764a72275d733f193ebf1b201cd0c82b1c",
+    "plane-p-frame.schema.json": "09d7482b7ae24392275a911ad597d179a88fa351ad649e1dedf99adb6999f1cc",
+    "plane-p-frame.vector.json": "82172a907de44ca2aff4c3cfe25f6f6497fef6a87751af536f957e66917a2dc1",
+    "receipt-envelope.md": "9af9fb88cb08ded1f7f19696cfb3bda1503fa2dfb1c69f145ee77593c85ea3ed",
+    "receipt-envelope.schema.json": "7e23e83d92a5887cd1cc0ee816de52fbd6a043d630f297ac4267c2b91dd4309d",
+    "scope-confirm.json": "bd462a80af9c1fcca716699ab6e7dfafedbfa487c9263931b01ad8207f7475dc",
+    "scope-confirm.md": "3cdfac1ae2fd72334618e997ee2b89e0060744c8f035d24d0789cb1d228a82f3",
+    "scope-confirm.schema.json": "11ac5bb750c01f0cf84928192e8cd6d2e54fea3a3d948de5ca43543739dbfe63"
+  }
 }

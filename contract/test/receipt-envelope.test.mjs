@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { canonical, canonicalBytes, emptyChain, sha256Hex, verifyFrame, acceptFrame } from "../lib/spine.mjs";
-import { pair } from "./helpers.mjs";
+import { canonical, canonicalBytes, emptyChain, GENESIS, sha256Hex, verifyFrame, acceptFrame } from "../lib/spine.mjs";
+import { pair, withSig } from "./helpers.mjs";
 
 const vector = JSON.parse(readFileSync(new URL("../plane-p-frame.vector.json", import.meta.url), "utf8"));
 
@@ -13,7 +13,10 @@ test("receipt bytes match the pinned vector and the four-field hash", () => {
   const unsigned = { ...vector.receipt };
   delete unsigned.sig;
   assert.equal(canonical(unsigned), vector.receipt_canonical_utf8);
-  const checked = verifyFrame(vector.receipt, { payload: Buffer.from(vector.payload_utf8, "utf8") });
+  const checked = verifyFrame(vector.receipt, {
+    payload: Buffer.from(vector.payload_utf8, "utf8"),
+    fourField: vector.receipt_four_field,
+  });
   assert.equal(checked.ok, true, checked.reason);
   assert.equal(checked.decryption_complete, false);
 });
@@ -30,15 +33,43 @@ test("receipt identity fields are the anchor plus payload_hash", () => {
 });
 
 test("a tampered receipt hash is refused and a second seq stores only with confirm", () => {
+  const payload = Buffer.from(vector.payload_utf8, "utf8");
   const broken = { ...vector.receipt, receipt_hash: "ab".repeat(32) };
-  assert.equal(verifyFrame(broken).reason, "signature does not verify");
+  assert.equal(
+    verifyFrame(broken, { payload, fourField: vector.receipt_four_field }).reason,
+    "receipt_hash does not match the four-field hash",
+  );
   const chain = emptyChain();
   const stored = acceptFrame(chain, vector.receipt, {
     scope: "low_risk_write",
     confirm: true,
-    payload: Buffer.from(vector.payload_utf8, "utf8"),
+    payload,
+    fourField: vector.receipt_four_field,
+    expected_tip: GENESIS,
   });
   assert.equal(stored.ok, true, stored.reason);
-  const again = acceptFrame(chain, vector.receipt, { scope: "low_risk_write", confirm: true });
+  assert.equal(chain.tips.receipts[vector.receipt.handle].hash, stored.frame_hash);
+  assert.notEqual(chain.records.receipts[vector.receipt.handle].receipt_hash, stored.frame_hash);
+  const again = acceptFrame(chain, vector.receipt, {
+    scope: "low_risk_write",
+    confirm: true,
+    payload,
+    fourField: vector.receipt_four_field,
+    expected_tip: stored.frame_hash,
+  });
   assert.equal(again.reason, "sequence replay");
+  const { a } = pair();
+  const body = { ...vector.receipt, seq: 2, prev_hash: vector.receipt_hash };
+  delete body.sig;
+  const linkedToReceiptHash = withSig(a.privateKey, body);
+  assert.equal(
+    acceptFrame(chain, linkedToReceiptHash, {
+      scope: "low_risk_write",
+      confirm: true,
+      payload,
+      fourField: vector.receipt_four_field,
+      expected_tip: stored.frame_hash,
+    }).reason,
+    "prev_hash does not match the previous frame",
+  );
 });

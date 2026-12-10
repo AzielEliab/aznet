@@ -1,48 +1,60 @@
 /**
  * Union-only drift check. Reports missing wiring. Deletes nothing.
+ * File pins are SHA-256 of canonical JSON, or of the raw UTF-8 for other files.
  *
  * Author: Aziel Eliab
  * License: Apache-2.0
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { canonical, sha256Hex } from "./lib/spine.mjs";
+import { canonicalBytes, sha256Hex } from "./lib/spine.mjs";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 
-export function corpusText(root = ROOT) {
-  const parts = [];
+function skipName(name) {
+  return name === "test" || name === "pins.json" || name === "node_modules";
+}
+
+export function loadFiles(root = ROOT) {
+  const files = {};
   const walk = (dir) => {
     for (const name of readdirSync(dir).sort()) {
-      if (name === "test" || name === "pins.json" || name === "drift-check.mjs") continue;
+      if (skipName(name)) continue;
       const path = join(dir, name);
-      const info = statSync(path);
-      if (info.isDirectory()) {
+      if (statSync(path).isDirectory()) {
         walk(path);
         continue;
       }
-      if (name.endsWith(".md") || name.endsWith(".json")) {
-        parts.push(readFileSync(path, "utf8"));
-      }
+      const key = relative(root, path).split("\\").join("/");
+      files[key] = readFileSync(path, "utf8");
     }
   };
   walk(root);
-  return parts.join("\n");
+  return files;
 }
 
-export function checkDrift(pins, text) {
-  const before = canonical(pins);
+export function digestFile(name, text) {
+  if (name.endsWith(".json")) return sha256Hex(canonicalBytes(JSON.parse(text)));
+  return sha256Hex(Buffer.from(text, "utf8"));
+}
+
+function zeroHex(value) {
+  return typeof value === "string" && /^0+$/.test(value);
+}
+
+export function checkDrift(pins, files) {
   const missing = [];
   const gaps = [];
   const present = [];
+  const text = Object.keys(files).sort().map((name) => files[name]).join("\n");
   for (const feature of pins.features || []) {
     if (feature.status === "gap") {
       gaps.push({ id: feature.id, repo: feature.repo, note: feature.note || "" });
       continue;
     }
-    if (feature.status !== "native") {
+    if (feature.status !== "required") {
       missing.push({ id: feature.id, reason: "unknown feature status" });
       continue;
     }
@@ -52,8 +64,37 @@ export function checkDrift(pins, text) {
     }
     present.push(feature.id);
   }
-  const shaOk = (pins.repos || []).every((row) => /^[0-9a-f]{40}$/.test(row.sha || ""));
-  if (!shaOk) missing.push({ id: "repo-sha", reason: "pin sha is not 40 hex" });
+  for (const row of pins.repos || []) {
+    const sha = row.sha || "";
+    if (!/^[0-9a-f]{40}$/.test(sha) || zeroHex(sha)) {
+      missing.push({ id: row.repo || "repo-sha", reason: "pin sha is zero or not 40 hex" });
+    }
+  }
+  const pinned = pins.files || {};
+  const names = new Set([...Object.keys(pinned), ...Object.keys(files)]);
+  for (const name of [...names].sort()) {
+    if (!(name in files)) {
+      missing.push({ id: name, reason: "pinned file missing" });
+      continue;
+    }
+    if (!(name in pinned)) {
+      missing.push({ id: name, reason: "file is not pinned" });
+      continue;
+    }
+    const want = pinned[name];
+    if (!/^[0-9a-f]{64}$/.test(want) || zeroHex(want)) {
+      missing.push({ id: name, reason: "pin sha is zero or not 64 hex" });
+      continue;
+    }
+    let got;
+    try {
+      got = digestFile(name, files[name]);
+    } catch {
+      missing.push({ id: name, reason: "file hash mismatch" });
+      continue;
+    }
+    if (got !== want) missing.push({ id: name, reason: "file hash mismatch" });
+  }
   return {
     ok: missing.length === 0,
     missing,
@@ -62,14 +103,13 @@ export function checkDrift(pins, text) {
     removals: [],
     removes_features: false,
     network: false,
-    pins_sha256: sha256Hex(Buffer.from(before, "utf8")),
-    pins_unchanged: canonical(pins) === before,
+    pins_sha256: sha256Hex(canonicalBytes(pins)),
   };
 }
 
 function main() {
   const pins = JSON.parse(readFileSync(join(ROOT, "pins.json"), "utf8"));
-  const report = checkDrift(pins, corpusText(ROOT));
+  const report = checkDrift(pins, loadFiles(ROOT));
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   process.exit(report.ok ? 0 : 1);
 }

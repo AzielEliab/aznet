@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { emptyChain, gateMutation } from "../lib/spine.mjs";
-import { pair, signed } from "./helpers.mjs";
+import { pair, withSig } from "./helpers.mjs";
 import { acceptFrame, GENESIS, WIRE } from "../lib/spine.mjs";
 import { createHash } from "node:crypto";
 
@@ -17,7 +17,7 @@ test("only boolean true confirms", () => {
 test("a valid frame is not stored without confirm", () => {
   const { a, b } = pair();
   const payload = Buffer.from("spine-packet-1", "utf8");
-  const frame = signed(a.privateKey, {
+  const frame = withSig(a.privateKey, {
     v: WIRE,
     kind: "packet",
     src_handle: a.handle,
