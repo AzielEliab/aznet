@@ -531,36 +531,48 @@ function markBroken(chain) {
 }
 
 function containerWritable(value) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   try {
     if (types.isProxy(value)) return false;
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+    if (!Object.isExtensible(value)) return false;
+    for (const key of Object.getOwnPropertyNames(value)) {
+      const desc = Object.getOwnPropertyDescriptor(value, key);
+      if (!desc || typeof desc.get === "function" || typeof desc.set === "function") return false;
+      if (desc.configurable === false || desc.writable === false) return false;
+    }
+    return true;
   } catch {
     return false;
   }
-  if (!Object.isExtensible(value)) return false;
-  for (const key of Object.getOwnPropertyNames(value)) {
-    const desc = Object.getOwnPropertyDescriptor(value, key);
-    if (!desc || typeof desc.get === "function" || typeof desc.set === "function") return false;
-    if (desc.configurable === false || desc.writable === false) return false;
-  }
-  return true;
 }
 
 function chainWritable(chain) {
-  if (!containerWritable(chain) || !containerWritable(chain.records)) return false;
-  if (!containerWritable(chain.tips)) return false;
-  for (const key of ["packets", "acks", "receipts"]) {
-    if (!containerWritable(chain.records[key])) return false;
+  try {
+    if (types.isProxy(chain) || !containerWritable(chain)) return false;
+    if (types.isProxy(chain.records) || !containerWritable(chain.records)) return false;
+    if (types.isProxy(chain.tips) || !containerWritable(chain.tips)) return false;
+    for (const key of ["packets", "acks", "receipts"]) {
+      const slot = chain.records[key];
+      if (types.isProxy(slot) || !containerWritable(slot)) return false;
+    }
+    return true;
+  } catch {
+    return false;
   }
-  return true;
 }
 
 function sameContainer(left, right) {
-  return left !== null && right !== null && typeof left === "object" && typeof right === "object"
-    && Array.isArray(left) === Array.isArray(right);
+  try {
+    if (types.isProxy(left) || types.isProxy(right)) return false;
+    return left !== null && right !== null && typeof left === "object" && typeof right === "object"
+      && Array.isArray(left) === Array.isArray(right);
+  } catch {
+    return false;
+  }
 }
 
 function restoreInPlace(target, snap) {
+  if (types.isProxy(target) || types.isProxy(snap)) throw new TypeError("proxy");
   if (Array.isArray(target)) {
     if (!Array.isArray(snap)) throw new TypeError("shape");
     target.length = snap.length;
@@ -581,7 +593,11 @@ function restoreInPlace(target, snap) {
 }
 
 export function acceptFrameBytes(chain, text, options = {}) {
-  if (chainBroken(chain)) return refused("chain inconsistent", "CHAIN-INCONSISTENT");
+  try {
+    if (chainBroken(chain)) return refused("chain inconsistent", "CHAIN-INCONSISTENT");
+  } catch {
+    return refused("chain inconsistent", "CHAIN-INCONSISTENT");
+  }
   let frame;
   try {
     frame = parseFrame(text);
@@ -706,8 +722,12 @@ function chainToken(chain) {
 }
 
 export function acceptFrame(chain, frame, options = {}) {
-  if (chainBroken(chain)) return refused("chain inconsistent", "CHAIN-INCONSISTENT");
-  if (!chainWritable(chain)) return markBroken(chain);
+  try {
+    if (chainBroken(chain)) return refused("chain inconsistent", "CHAIN-INCONSISTENT");
+    if (!chainWritable(chain)) return markBroken(chain);
+  } catch {
+    return refused("chain inconsistent", "CHAIN-INCONSISTENT");
+  }
   let beforeCopy;
   let beforeToken;
   try {

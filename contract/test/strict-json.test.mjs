@@ -593,6 +593,34 @@ test("plainCopy refuses a symbol and does not call toJSON", () => {
   assert.equal(calls, 0);
 });
 
+test("a revoked proxy chain container is a refusal and does not throw", () => {
+  const { a, b } = pair();
+  const payload = Buffer.from("revoked-chain", "utf8");
+  const body = packetBody(a, b, payload);
+  const text = canonical(body);
+  const revoked = () => {
+    const made = Proxy.revocable({}, {});
+    made.revoke();
+    return made.proxy;
+  };
+  const places = ["chain", "records", "tips", "packets", "acks", "receipts"];
+  for (const place of places) {
+    const dead = revoked();
+    const chain = place === "chain" ? dead : emptyChain();
+    if (place === "records") chain.records = dead;
+    if (place === "tips") chain.tips = dead;
+    if (place === "packets") chain.records.packets = dead;
+    if (place === "acks") chain.records.acks = dead;
+    if (place === "receipts") chain.records.receipts = dead;
+    const fromObject = acceptFrame(chain, body, allow(payload));
+    const fromBytes = acceptFrameBytes(chain, text, allow(payload));
+    assert.equal(fromObject.ok, false, place);
+    assert.equal(fromBytes.ok, false, place);
+    assert.equal(fromObject.code, "CHAIN-INCONSISTENT", place);
+    assert.equal(fromBytes.code, "CHAIN-INCONSISTENT", place);
+  }
+});
+
 test("a frozen chain is refused and stays refused", () => {
   const { a, b } = pair();
   const payload = Buffer.from("frozen-packet", "utf8");
