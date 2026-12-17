@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   BEARERS,
+  LEGACY_BEARERS,
   BLE_DEFAULT_PAYLOAD,
   CARRIERS,
   CHUNK_HEADER_BYTES,
@@ -620,4 +621,178 @@ test("spec sentences are pinned by meaning", () => {
   const flipped = spec.replace("Cap-7 is not ICANN", "Cap-7 is ICANN");
   assert.equal(flipped.includes("Cap-7 is ICANN"), true);
   assert.equal((flipped.match(/Cap-7 is not ICANN/g) || []).length, 1);
+  assert.match(spec, /keys are not exactly `count`, `file_hash`, and `v` is `FILE-DROP-HEADER`/);
+});
+
+function refusalWithoutThrow(run) {
+  let thrown = false;
+  let out;
+  try {
+    out = run();
+  } catch {
+    thrown = true;
+  }
+  assert.equal(thrown, false);
+  return out;
+}
+
+test("a proxy frame and a proxy file are refused", () => {
+  const text = canonical(frameVector.frame);
+  const buf = Buffer.from(text, "utf8");
+  let reads = 0;
+  const frameProxy = new Proxy(buf, {
+    get() {
+      reads += 1;
+      throw new Error("frame");
+    },
+  });
+  const forwarded = refusalWithoutThrow(() => forwardFrame(emptyChain(), frameProxy));
+  assert.equal(forwarded.code, "MALFORMED_JSON");
+  assert.equal(forwarded.forwarded, false);
+  assert.equal(reads, 0);
+  const { proxy, revoke } = Proxy.revocable(buf, {});
+  revoke();
+  const revokedFrame = refusalWithoutThrow(() => forwardFrame(emptyChain(), proxy));
+  assert.equal(revokedFrame.code, "MALFORMED_JSON");
+  assert.equal(revokedFrame.forwarded, false);
+  reads = 0;
+  const dropProxy = new Proxy(Buffer.from("drop"), {
+    get() {
+      reads += 1;
+      throw new Error("drop");
+    },
+  });
+  const dropped = refusalWithoutThrow(() => readFileDrop(dropProxy));
+  assert.equal(dropped.code, "MALFORMED_JSON");
+  assert.equal(dropped.decryption_complete, false);
+  assert.equal(reads, 0);
+  const revocable = Proxy.revocable(Buffer.from("drop"), {});
+  revocable.revoke();
+  const revokedDrop = refusalWithoutThrow(() => readFileDrop(revocable.proxy));
+  assert.equal(revokedDrop.code, "MALFORMED_JSON");
+  assert.equal(revokedDrop.decryption_complete, false);
+});
+
+test("a proxy chain, a broken chain, and a blank object are not forwarded", () => {
+  const text = canonical(frameVector.frame);
+  const target = emptyChain();
+  let reads = 0;
+  const chain = new Proxy(target, {
+    get() {
+      reads += 1;
+      throw new Error("chain");
+    },
+  });
+  const proxied = refusalWithoutThrow(() => forwardFrame(chain, text));
+  assert.equal(proxied.code, "BRIDGE-CHAIN-REFUSED");
+  assert.equal(proxied.forwarded, false);
+  assert.equal(reads, 0);
+  assert.equal(Object.hasOwn(target, "seen"), false);
+  const tips = emptyChain();
+  reads = 0;
+  tips.tips = new Proxy(tips.tips, {
+    get() {
+      reads += 1;
+      throw new Error("tips");
+    },
+  });
+  assert.equal(refusalWithoutThrow(() => forwardFrame(tips, text)).code, "BRIDGE-CHAIN-REFUSED");
+  assert.equal(reads, 0);
+  assert.equal(Object.hasOwn(tips, "seen"), false);
+  const records = emptyChain();
+  reads = 0;
+  records.records = new Proxy(records.records, {
+    get() {
+      reads += 1;
+      throw new Error("records");
+    },
+  });
+  assert.equal(refusalWithoutThrow(() => forwardFrame(records, text)).code, "BRIDGE-CHAIN-REFUSED");
+  assert.equal(reads, 0);
+  const packets = emptyChain();
+  reads = 0;
+  packets.tips.packets = new Proxy(packets.tips.packets, {
+    get() {
+      reads += 1;
+      throw new Error("tips.packets");
+    },
+  });
+  assert.equal(refusalWithoutThrow(() => forwardFrame(packets, text)).code, "BRIDGE-CHAIN-REFUSED");
+  assert.equal(reads, 0);
+  assert.equal(Object.hasOwn(packets, "seen"), false);
+  const recordPackets = emptyChain();
+  reads = 0;
+  recordPackets.records.packets = new Proxy(recordPackets.records.packets, {
+    get() {
+      reads += 1;
+      throw new Error("records.packets");
+    },
+  });
+  assert.equal(refusalWithoutThrow(() => forwardFrame(recordPackets, text)).code, "BRIDGE-CHAIN-REFUSED");
+  assert.equal(reads, 0);
+  assert.equal(Object.hasOwn(recordPackets, "seen"), false);
+  const seenChain = emptyChain();
+  reads = 0;
+  seenChain.seen = new Proxy({}, {
+    get() {
+      reads += 1;
+      throw new Error("seen");
+    },
+  });
+  assert.equal(refusalWithoutThrow(() => forwardFrame(seenChain, text)).code, "BRIDGE-CHAIN-REFUSED");
+  assert.equal(reads, 0);
+  const optionsChain = emptyChain();
+  reads = 0;
+  const options = new Proxy({ now: 1 }, {
+    get() {
+      reads += 1;
+      throw new Error("options");
+    },
+  });
+  const optioned = refusalWithoutThrow(() => forwardFrame(optionsChain, text, options));
+  assert.equal(optioned.code, "BRIDGE-CHAIN-REFUSED");
+  assert.equal(optioned.forwarded, false);
+  assert.equal(reads, 0);
+  assert.equal(Object.hasOwn(optionsChain, "seen"), false);
+  const broken = emptyChain();
+  Object.freeze(broken);
+  assert.equal(acceptFrame(broken, {}, {}).code, "CHAIN-INCONSISTENT");
+  const inconsistent = refusalWithoutThrow(() => forwardFrame(broken, text));
+  assert.equal(inconsistent.code, "CHAIN-INCONSISTENT");
+  assert.equal(inconsistent.forwarded, false);
+  assert.equal(Object.hasOwn(broken, "seen"), false);
+  const blank = {};
+  const arbitrary = refusalWithoutThrow(() => forwardFrame(blank, text));
+  assert.equal(arbitrary.code, "BRIDGE-CHAIN-REFUSED");
+  assert.equal(arbitrary.forwarded, false);
+  assert.equal(Object.keys(blank).length, 0);
+  assert.equal(Object.hasOwn(blank, "seen"), false);
+});
+
+test("a file drop header with an extra key is refused", () => {
+  const fileHash = createHash("sha256").update(Buffer.alloc(0)).digest("hex");
+  const header = canonical({ count: 0, evil: "extra", file_hash: fileHash, v: "AZN-FILE-DROP-1.0" });
+  const extra = readFileDrop(Buffer.from(`${header}\n`, "utf8"));
+  assert.equal(extra.ok, false);
+  assert.equal(extra.code, "FILE-DROP-HEADER");
+  assert.equal(extra.decryption_complete, false);
+  const exact = canonical({ count: 0, file_hash: fileHash, v: "AZN-FILE-DROP-1.0" });
+  const kept = readFileDrop(Buffer.from(`${exact}\n`, "utf8"));
+  assert.equal(kept.ok, true, kept.reason);
+  assert.equal(kept.frames.length, 0);
+});
+
+test("bearer allowlists stay frozen", () => {
+  assert.equal(Object.isFrozen(BEARERS), true);
+  assert.equal(Object.isFrozen(LEGACY_BEARERS), true);
+  assert.throws(() => {
+    BEARERS.push("plc");
+  }, TypeError);
+  assert.throws(() => {
+    LEGACY_BEARERS.push("plc");
+  }, TypeError);
+  assert.equal(BEARERS.includes("plc"), false);
+  assert.equal(LEGACY_BEARERS.includes("plc"), false);
+  assert.equal(BEARERS.includes("usb"), true);
+  assert.equal(LEGACY_BEARERS.includes("lan"), true);
 });

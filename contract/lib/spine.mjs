@@ -841,9 +841,14 @@ export const BLE_DEFAULT_PAYLOAD = 20;
 export const CHUNK_HEADER_BYTES = 74;
 
 function frameText(text) {
-  if (typeof text === "string") return text;
-  if (Buffer.isBuffer(text)) return text.toString("utf8");
-  return null;
+  try {
+    if (types.isProxy(text)) return null;
+    if (typeof text === "string") return text;
+    if (Buffer.isBuffer(text)) return text.toString("utf8");
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 function chainTip(chain, frame) {
@@ -887,6 +892,42 @@ function rememberSeen(chain, hash, now) {
  * or the empty-chain tip for a genesis prev_hash.
  * Acks and receipts are not forwarded. Does not accept the packet and does not rewrite bytes.
  */
+function bridgeRefused(reason, code) {
+  return { ...refused(reason, code), forwarded: false };
+}
+
+function plainContainer(value) {
+  try {
+    if (types.isProxy(value)) return false;
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function bridgeChainRefusal(chain, options) {
+  if (chainBroken(chain)) return bridgeRefused("chain inconsistent", "CHAIN-INCONSISTENT");
+  if (types.isProxy(options) || types.isProxy(chain) || !plainContainer(chain)) {
+    return bridgeRefused("bridge chain refused", "BRIDGE-CHAIN-REFUSED");
+  }
+  if (types.isProxy(chain.tips) || types.isProxy(chain.records) || types.isProxy(chain.seen)) {
+    return bridgeRefused("bridge chain refused", "BRIDGE-CHAIN-REFUSED");
+  }
+  if (!plainContainer(chain.tips) || !plainContainer(chain.records)) {
+    return bridgeRefused("bridge chain refused", "BRIDGE-CHAIN-REFUSED");
+  }
+  if (types.isProxy(chain.tips.packets) || types.isProxy(chain.records.packets)) {
+    return bridgeRefused("bridge chain refused", "BRIDGE-CHAIN-REFUSED");
+  }
+  if (!plainContainer(chain.tips.packets) || !plainContainer(chain.records.packets)) {
+    return bridgeRefused("bridge chain refused", "BRIDGE-CHAIN-REFUSED");
+  }
+  if (Object.hasOwn(chain, "seen") && !plainContainer(chain.seen)) {
+    return bridgeRefused("bridge chain refused", "BRIDGE-CHAIN-REFUSED");
+  }
+  return null;
+}
+
 export function forwardFrame(chain, text, options = {}) {
   const original = frameText(text);
   if (original === null) return { ...refused("frame json refused", "MALFORMED_JSON"), forwarded: false };
@@ -902,6 +943,8 @@ export function forwardFrame(chain, text, options = {}) {
   const checked = verifyFrameBytes(original);
   if (!checked.ok) return { ...checked, forwarded: false };
   try {
+    const shape = bridgeChainRefusal(chain, options);
+    if (shape) return shape;
     const tip = chainTip(chain, frame);
     const tipHash = tip ? tip.hash : GENESIS;
     const record = heldRecord(chain, frame);
@@ -928,8 +971,30 @@ export function forwardFrame(chain, text, options = {}) {
   };
 }
 
+const FILE_DROP_KEYS = ["count", "file_hash", "v"];
+
+function fileDropKeysExact(header) {
+  if (!plainContainer(header)) return false;
+  const keys = Object.keys(header);
+  if (keys.length !== FILE_DROP_KEYS.length) return false;
+  for (const key of FILE_DROP_KEYS) {
+    if (!Object.hasOwn(header, key)) return false;
+  }
+  return true;
+}
+
 export function readFileDrop(bytes) {
-  const raw = Buffer.isBuffer(bytes) ? bytes : frameText(bytes) === null ? null : Buffer.from(bytes, "utf8");
+  try {
+    if (types.isProxy(bytes)) return { ...refused("frame json refused", "MALFORMED_JSON"), decryption_complete: false };
+  } catch {
+    return { ...refused("frame json refused", "MALFORMED_JSON"), decryption_complete: false };
+  }
+  let raw;
+  try {
+    raw = Buffer.isBuffer(bytes) ? bytes : frameText(bytes) === null ? null : Buffer.from(bytes, "utf8");
+  } catch {
+    return { ...refused("frame json refused", "MALFORMED_JSON"), decryption_complete: false };
+  }
   if (!raw) return { ...refused("frame json refused", "MALFORMED_JSON"), decryption_complete: false };
   const nl = raw.indexOf(0x0a);
   if (nl < 0) return { ...refused("file drop header refused", "FILE-DROP-HEADER"), decryption_complete: false };
@@ -940,7 +1005,7 @@ export function readFileDrop(bytes) {
   } catch (err) {
     return { ...refused(strictReason(err), err instanceof StrictJsonError ? err.code : "MALFORMED_JSON"), decryption_complete: false };
   }
-  if (!header || header.v !== "AZN-FILE-DROP-1.0" || headerLine !== canonical(header)) {
+  if (!fileDropKeysExact(header) || header.v !== "AZN-FILE-DROP-1.0" || headerLine !== canonical(header)) {
     return { ...refused("file drop header refused", "FILE-DROP-HEADER"), decryption_complete: false };
   }
   if (!Number.isSafeInteger(header.count) || header.count < 0 || header.count > 64) {
@@ -1286,8 +1351,8 @@ function deepFreeze(value) {
 
 deepFreeze(CARRIERS);
 
-const BEARERS = CARRIERS.map((row) => row.bearer);
-const LEGACY_BEARERS = ["lan", "wifi", "bluetooth", "rf", "photon", "am", "fm", "xm", "satellite"];
+const BEARERS = Object.freeze(CARRIERS.map((row) => row.bearer));
+const LEGACY_BEARERS = Object.freeze(["lan", "wifi", "bluetooth", "rf", "photon", "am", "fm", "xm", "satellite"]);
 export { BEARERS, LEGACY_BEARERS };
 
 export function checkManifest(manifest) {

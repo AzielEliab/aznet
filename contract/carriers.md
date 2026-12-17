@@ -189,6 +189,8 @@ A PC with only Bluetooth still syncs, once this carrier has a two-host proof. Un
 
 The file starts with one line of canonical JSON. Keys sort as `count`, `file_hash`, `v`. Separators are a comma and a colon. No extra whitespace. `v` is `AZN-FILE-DROP-1.0`. `count` is the number of frames. `file_hash` is SHA-256 of the raw frame bytes concatenated in order, without the length prefixes and without the per-frame hashes.
 
+Correction 2026-12-17: the paragraph above stays as first published. A header whose keys are not exactly `count`, `file_hash`, and `v` is `FILE-DROP-HEADER`.
+
 After that line, `count` records follow. Each record is the serial framing: 4-byte length, the raw frame, 32-byte frame hash. A reader checks each frame hash, then `file_hash`, then runs the normal verify on each frame. Bytes after the last record are trailing bytes. The reader refuses `FILE-DROP-TRAILING` and forwards nothing. A bad hash, a bad count, or a failed verify drops that file. The reader does not rewrite a frame inside it.
 
 Caps: at most 64 frames, each at most 65536 bytes, and the file at most 1 MiB. Over that is oversize. A missing volume is `QNM-RADIO-ABSENT`. A volume that is present is `ARMED-when-HW`. Both rows are NOT-READY. The shelf attest for Plane C USB is a different file and stays out of this path.
