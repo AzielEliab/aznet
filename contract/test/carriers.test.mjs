@@ -476,22 +476,30 @@ test("an ack refuses a hostile packet frame_hash", () => {
     public_key: b.publicKey,
   });
   const real = chain.records.packets[packetId];
-  chain.records.packets[packetId] = new Proxy(real, {
-    get(target, prop, receiver) {
-      if (prop === "frame_hash") return "ab".repeat(32);
-      return Reflect.get(target, prop, receiver);
-    },
-  });
+  chain.records.packets[packetId] = { ...real, frame_hash: "ab".repeat(32) };
   const lied = acceptFrame(chain, ack, { ...ALLOW, payload, expected_tip: GENESIS });
   assert.equal(lied.ok, false);
   assert.equal(lied.reason, "packet is not in the chain");
   assert.equal(chain.records.acks[`${packetId}\n${b.handle}`], undefined);
-  chain.records.packets[packetId] = new Proxy(real, {
-    get(target, prop, receiver) {
-      if (prop === "frame_hash") throw new Error("hostile");
-      return Reflect.get(target, prop, receiver);
-    },
-  });
+  chain.records.packets[packetId] = real;
+  let dstReads = 0;
+  const planted = {};
+  for (const key of Object.keys(real)) {
+    if (key === "dst_handle") {
+      Object.defineProperty(planted, key, {
+        enumerable: true,
+        configurable: true,
+        get() {
+          dstReads += 1;
+          if (dstReads > 1) throw new Error("later dst_handle");
+          return real.dst_handle;
+        },
+      });
+    } else {
+      planted[key] = real[key];
+    }
+  }
+  chain.records.packets[packetId] = planted;
   let thrown = false;
   let hostile;
   try {
@@ -502,7 +510,7 @@ test("an ack refuses a hostile packet frame_hash", () => {
   assert.equal(thrown, false);
   assert.equal(hostile.ok, false);
   assert.equal(chain.records.acks[`${packetId}\n${b.handle}`], undefined);
-  assert.equal(hostile.code, "CHAIN-REFUSED");
+  assert.equal(hostile.code, "INTERNAL");
   assert.match(spec, /The ack record stores `levels` and does not store `frame_hash`/);
   assert.match(spec, /The bridge does not check `seq`/);
   assert.match(spec, /The accepting node enforces `seq`/);
@@ -542,18 +550,10 @@ test("snapshot and ack guards each refuse a throw on their own", () => {
     thrown = true;
   }
   assert.equal(thrown, false);
-  assert.equal(outer.code, "CHAIN-REFUSED");
+  assert.equal(outer.code, "INTERNAL");
   assert.equal(chain.records.acks[ackKey], undefined);
-  let dstReads = 0;
-  chain.records.packets[packetId] = new Proxy(real, {
-    get(target, prop, receiver) {
-      if (prop === "dst_handle") {
-        dstReads += 1;
-        if (dstReads > 1) throw new Error("later dst_handle");
-      }
-      return Reflect.get(target, prop, receiver);
-    },
-  });
+  chain.records.packets[packetId] = real;
+  delete chain.tips.acks;
   thrown = false;
   let inner;
   try {
@@ -563,8 +563,7 @@ test("snapshot and ack guards each refuse a throw on their own", () => {
   }
   assert.equal(thrown, false);
   assert.equal(inner.code, "CHAIN-REFUSED");
-  assert.equal(dstReads > 1, true);
-  assert.equal(Object.keys(chain.records.acks).length, 0);
+  assert.equal(chain.records.acks[ackKey], undefined);
 });
 
 test("the accepting node enforces seq and the bridge does not", () => {

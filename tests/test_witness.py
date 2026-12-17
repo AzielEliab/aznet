@@ -115,6 +115,9 @@ def test_witness_claims_name_the_measurement() -> None:
     assert "browser" in denied
     assert "worker" in denied
     assert "signature" in denied
+    assert "running code" in denied
+    assert "page" in denied
+    assert "aznet/ui.py" in denied
     text = str(payload).lower()
     assert "immutable" not in text
     assert "dual-lattice" not in text
