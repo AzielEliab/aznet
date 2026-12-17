@@ -10,6 +10,8 @@ License: Apache-2.0
 
 from __future__ import annotations
 
+import unicodedata
+
 SAFE_INT = 9007199254740991
 
 
@@ -88,6 +90,9 @@ def parse_strict(text: str):
         token = source[start:index]
         if any(ch in token for ch in ".eE"):
             raise StrictJsonError("NONCANONICAL_NUMBER", "non-canonical number")
+        digits = token[1:] if token.startswith("-") else token
+        if len(digits) > 4300:
+            raise StrictJsonError("UNSAFE_INTEGER", "unsafe integer")
         try:
             value = int(token, 10)
         except ValueError as err:
@@ -97,6 +102,14 @@ def parse_strict(text: str):
         if str(value) != token:
             raise StrictJsonError("NONCANONICAL_NUMBER", "non-canonical number")
         return value
+
+    def push_unit(out: list[str], code: int) -> None:
+        if out and 0xD800 <= ord(out[-1]) <= 0xDBFF and 0xDC00 <= code <= 0xDFFF:
+            high = ord(out.pop())
+            point = 0x10000 + ((high - 0xD800) << 10) + (code - 0xDC00)
+            out.append(chr(point))
+            return
+        out.append(chr(code))
 
     def parse_string() -> str:
         nonlocal index
@@ -114,31 +127,20 @@ def parse_strict(text: str):
                 esc = source[index]
                 simple = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
                 if esc in simple:
-                    out.append(simple[esc])
+                    push_unit(out, ord(simple[esc]))
                     index += 1
                     continue
                 if esc == "u":
                     hex_text = source[index + 1 : index + 5]
                     if len(hex_text) != 4 or any(c not in "0123456789abcdefABCDEF" for c in hex_text):
                         raise StrictJsonError("MALFORMED_JSON", "malformed json")
-                    code = int(hex_text, 16)
-                    after = index + 5
-                    if 0xD800 <= code <= 0xDBFF and source[after : after + 2] == "\\u":
-                        low_hex = source[after + 2 : after + 6]
-                        if len(low_hex) == 4 and all(c in "0123456789abcdefABCDEF" for c in low_hex):
-                            low = int(low_hex, 16)
-                            if 0xDC00 <= low <= 0xDFFF:
-                                point = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
-                                out.append(chr(point))
-                                index = after + 6
-                                continue
-                    out.append(chr(code))
-                    index = after
+                    push_unit(out, int(hex_text, 16))
+                    index += 5
                     continue
                 raise StrictJsonError("MALFORMED_JSON", "malformed json")
             if ord(ch) < 32:
                 raise StrictJsonError("MALFORMED_JSON", "malformed json")
-            out.append(ch)
+            push_unit(out, ord(ch))
             index += 1
         raise StrictJsonError("MALFORMED_JSON", "truncated json")
 
@@ -164,6 +166,7 @@ def parse_strict(text: str):
         nonlocal index
         index += 1
         obj: dict = {}
+        folded_keys: set[str] = set()
         skip()
         if index < len(source) and source[index] == "}":
             index += 1
@@ -173,8 +176,10 @@ def parse_strict(text: str):
             if index >= len(source) or source[index] != '"':
                 raise StrictJsonError("MALFORMED_JSON", "malformed json")
             key = parse_string()
-            if key in obj:
+            folded = unicodedata.normalize("NFKC", key)
+            if key in obj or folded in folded_keys:
                 raise StrictJsonError("DUPLICATE_JSON_KEY", "duplicate json key")
+            folded_keys.add(folded)
             skip()
             if index >= len(source) or source[index] != ":":
                 raise StrictJsonError("MALFORMED_JSON", "malformed json")

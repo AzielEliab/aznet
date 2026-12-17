@@ -147,6 +147,7 @@ def witness_payload() -> dict[str, object]:
             "the document a browser has executed",
             "a Worker deployment",
             "a signature",
+            "running code; the witness measures the PAGE template bytes and the aznet/ui.py file bytes",
         ],
         "rule": (
             "If the loaded UI bytes or the launch file differ from the pinned digest, "
