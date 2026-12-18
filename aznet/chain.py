@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
+import secrets
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
 
-from aznet.canon import ABSENT, GENESIS_PREV_HASH, MARKER, digest, sha256_text
+from aznet.canon import ABSENT, GENESIS_PREV_HASH, digest
 from aznet.clock import advise, utc_now
 from aznet.errors import AppendOnlyError, IntegrityRefuse, LedgerError, PairError, WitnessError
 from aznet.receipt import Receipt
@@ -124,7 +126,9 @@ class Ledger:
         note: str = "",
     ) -> Receipt:
         clock = advise(timestamp)
-        token = sha256_text(f"{aznet_node}|{azbrowser}|{MARKER}|{clock['local']}")
+        # AUD-057: mint the pair token from a CSPRNG (256 bits), never from
+        # predictable inputs such as node name, browser URL, or timestamp.
+        token = secrets.token_hex(32)
         rec = Receipt.create(
             event_kind="PAIR",
             prev_hash=self.tip(),
@@ -142,15 +146,25 @@ class Ledger:
         )
         return self._append(rec)
 
+    def _check_presented_token(self, presented: str | None) -> None:
+        """AUD-057: when a caller presents a pair_token, it must match the latest PAIR row."""
+        if presented is None:
+            return
+        stored = self.pair_token()
+        if not isinstance(presented, str) or not stored or not hmac.compare_digest(presented.encode("utf-8"), stored.encode("utf-8")):
+            raise PairError("Presented pair_token does not match this ledger's pair token. Refused.")
+
     def unlock(
         self,
         *,
         timestamp: str | None = None,
         note: str = "",
+        pair_token: str | None = None,
     ) -> Receipt:
         token = self.pair_token()
         if self.pair_status() != "PAIRED" or not token:
             raise PairError("FragGate pair_flag requires an AZnet pair_token first. Apps stay separate.")
+        self._check_presented_token(pair_token)
         clock = advise(timestamp)
         rec = Receipt.create(
             event_kind="UNLOCK",
@@ -174,8 +188,10 @@ class Ledger:
         *,
         timestamp: str | None = None,
         note: str = "",
+        pair_token: str | None = None,
     ) -> Receipt:
         self.require_ready()
+        self._check_presented_token(pair_token)
         clock = advise(timestamp)
         rec = Receipt.create(
             event_kind="STAMP",

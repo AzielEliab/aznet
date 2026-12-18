@@ -515,7 +515,10 @@ async function doPair(body) {
   const clock = await advise(body.timestamp);
   const azbrowser = body.azbrowser || "https://github.com/AzielEliab/azbrowser";
   const aznetNode = body.aznet_node || "demo-garden";
-  const token = await sha256Hex(`${aznetNode}|${azbrowser}|${MARKER}|${clock.local}`);
+  // AUD-057: mint the pair token from a CSPRNG (256 bits), never from predictable inputs.
+  const tokenBytes = new Uint8Array(32);
+  crypto.getRandomValues(tokenBytes);
+  const token = Array.from(tokenBytes, (b) => b.toString(16).padStart(2, "0")).join("");
   const rec = await createReceipt({
     event_kind: "PAIR",
     prev_hash: tipHash(ledger),
@@ -534,10 +537,22 @@ async function doPair(body) {
   return wrap("paired", rec, [...ledger, rec]);
 }
 
+function checkPresentedToken(body, stored) {
+  // AUD-057: when a caller presents pair_token, it must match the ledger's latest PAIR token.
+  if (!body || body.pair_token === undefined || body.pair_token === null) return;
+  const presented = body.pair_token;
+  let diff = typeof presented === "string" && stored ? presented.length ^ stored.length : 1;
+  if (diff === 0) {
+    for (let i = 0; i < stored.length; i++) diff |= presented.charCodeAt(i) ^ stored.charCodeAt(i);
+  }
+  if (diff !== 0) throw new PairError("Presented pair_token does not match this ledger's pair token. Refused.");
+}
+
 async function doUnlock(body) {
   const ledger = parseLedger(body);
   const token = pairToken(ledger);
   if (pairStatus(ledger) !== "PAIRED" || !token) throw new PairError("FragGate pair_flag requires an AZNet pair_token first. Apps stay separate.");
+  checkPresentedToken(body, token);
   const clock = await advise(body.timestamp);
   const rec = await createReceipt({
     event_kind: "UNLOCK",
@@ -559,6 +574,7 @@ async function doUnlock(body) {
 async function doStamp(body) {
   const ledger = parseLedger(body);
   requireReady(ledger);
+  checkPresentedToken(body, pairToken(ledger));
   const clock = await advise(body.timestamp);
   const rec = await createReceipt({
     event_kind: "STAMP",
